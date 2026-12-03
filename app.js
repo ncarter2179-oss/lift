@@ -1,6 +1,6 @@
 // The screens. Rules are in rules.js, the workout plan is in plan.js.
 const KEY = 'lift.v2';
-const blank = () => ({anchor: R.weekStart(R.iso(new Date())), flip: false, start: {}, log: {}, food: {}, meals: [], body: [], me: {}, calAdj: 0, adjAt: null});
+const blank = () => ({anchor: R.weekStart(R.iso(new Date())), flip: false, start: {}, log: {}, food: {}, meals: [], body: [], codes: {}, me: {}, calAdj: 0, adjAt: null});
 let S = Object.assign(blank(), JSON.parse(localStorage.getItem(KEY) || '{}'));
 const save = () => localStorage.setItem(KEY, JSON.stringify(S));
 const today = () => R.iso(new Date());
@@ -93,7 +93,8 @@ function viewFood() {
       <div class="bar"><i style="width:${pct(cal, g.cal)}%"></i></div><div class="sub" style="margin-top:12px">Protein ${pro} / ${g.protein} g</div>
       <div class="bar"><i style="width:${pct(pro, g.protein)}%;background:var(--good)"></i></div><div class="sub" style="margin-top:10px">${why[g.mode]}</div></div>`
       : '<div class="banner">Fill in Your details at the bottom to get your daily goal.</div>'}
-    <h2>Add food</h2><div class="card"><input id="fn" placeholder="What did you eat?" aria-label="Food">
+    ${pickCard()}${findCard()}
+    <h2>Type it in</h2><div class="card"><input id="fn" placeholder="What did you eat?" aria-label="Food">
       <div class="grid2" style="margin-top:8px"><input id="fc" type="number" inputmode="numeric" placeholder="Calories" aria-label="Calories"><input id="fp" type="number" inputmode="numeric" placeholder="Protein (g)" aria-label="Protein"></div>
       <button class="btn" style="margin-top:10px" data-act="addfood">Add</button>
       ${S.meals.length ? `<div class="sub" style="margin:12px 0 6px">Quick add</div><div class="meals">${S.meals.map((x, i) => `<button class="chip" data-act="meal" data-i="${i}">${esc(x.n)} · ${x.cal}</button>`).join('')}</div>` : ''}</div>
@@ -107,6 +108,97 @@ function viewFood() {
       <div class="sub" style="margin-top:8px">${lastBw ? `Last: ${lastBw.lb} ${PLAN.unit}, ${fmt(lastBw.date)}. ` : ''}Weigh in a few times a week. Every 2 weeks your goal adjusts to your trend.${S.calAdj ? ` Adjusted ${S.calAdj > 0 ? '+' : ''}${S.calAdj} cal so far.` : ''}</div></div>
     <h2>Your details</h2><div class="card"><div class="grid2">${f('age', 'Age')}<label>Sex<select data-me="sex"><option value=""></option><option value="m" ${m.sex === 'm' ? 'selected' : ''}>Male</option><option value="f" ${m.sex === 'f' ? 'selected' : ''}>Female</option></select></label>
       ${f('ft', 'Height (ft)')}${f('inch', 'Height (in)')}${S.body.length ? '' : f('lb', `Weight (${PLAN.unit})`)}${f('lo', `Stay above (${PLAN.unit})`)}${f('hi', `Stay below (${PLAN.unit})`)}</div></div>`;
+}
+
+// ----- barcode and restaurant -----
+let pick = null, found = null, rq = '', asked = 0;
+const choose = (x, extra) => { pick = {warn: [], qty: 1, ...x, ...extra}; tab = 'food'; render(); $('#pick')?.scrollIntoView({block: 'center'}); };
+async function getJSON(url) {
+  const r = await fetch(url, {signal: AbortSignal.timeout(12000)});
+  if (!r.ok && r.status !== 404) throw new Error(r.status);
+  return r.json();
+}
+async function lookup(code) {
+  code = String(code).replace(/[^0-9]/g, '');
+  if (![8, 12, 13].includes(code.length) || !SCAN.checkOk(code)) return toast('That number does not look like a barcode. Check the digits.');
+  if (S.codes[code]) return choose(S.codes[code], {code, src: 'Your own numbers from last time'});
+  toast('Looking it up...');
+  try {
+    const x = R.parseOFF(await getJSON(`https://world.openfoodfacts.org/api/v2/product/${code}?fields=product_name,brands,serving_size,serving_quantity,nutriments`));
+    toast(x ? 'Found it. Check it against the label.' : 'Not in the list. Type it from the label once and Lift remembers it.');
+    choose(x || {n: '', cal: null, p: null, size: '1 serving'}, {code, src: x ? 'Open Food Facts (typed in by people, so check the label)' : 'Not found'});
+  } catch { toast('Could not look it up. Check your signal, or type it in.'); choose({n: '', cal: null, p: null, size: '1 serving'}, {code, src: 'No connection'}); }
+}
+async function findMenu() {
+  rq = ($('#rq').value || '').trim();
+  const url = R.menuUrl(rq), mine = ++asked;
+  if (!url) return toast('Type a restaurant and a food.');
+  found = 'Searching...'; render();
+  let out;
+  try { out = R.menuRows(await getJSON(url), rq); } catch { out = 'Could not search. Check your signal.'; }
+  if (mine !== asked) return; // a newer search is running
+  found = Array.isArray(out) && !out.length ? 'Nothing found. Try fewer words, or ask Claude.' : out;
+  if (tab === 'food') render();
+}
+
+let cam = null, lastCode = '';
+async function openScan() {
+  $('#toast').classList.remove('show'); $('#scan').hidden = false; $('#scanmsg').textContent = 'Point at the barcode. Hold about a hand away.'; lastCode = '';
+  const me = cam = {on: true};
+  try {
+    const st = await navigator.mediaDevices.getUserMedia({audio: false, video: {facingMode: {ideal: 'environment'}, width: {ideal: 1920}, height: {ideal: 1080}}});
+    if (!me.on) return st.getTracks().forEach(t => t.stop()); // closed while asking
+    me.stream = st;
+    const v = $('#cam'); v.srcObject = st; await v.play();
+    scanLoop(me);
+  } catch { if (me.on) $('#scanmsg').textContent = 'The camera is not available. Take a photo of the barcode or type the number.'; }
+}
+function closeScan() { if (cam) { cam.on = false; cam.stream?.getTracks().forEach(t => t.stop()); cam = null; } $('#cam').srcObject = null; $('#scan').hidden = true; }
+function pixels(src, w, h, crop) {
+  const k = Math.min(1, 1600 / w), sh = Math.round(h * crop), c = document.createElement('canvas');
+  c.width = Math.round(w * k); c.height = Math.round(sh * k);
+  const x = c.getContext('2d', {willReadFrequently: true});
+  x.drawImage(src, 0, (h - sh) / 2, w, sh, 0, 0, c.width, c.height);
+  return x.getImageData(0, 0, c.width, c.height);
+}
+function scanLoop(me) {
+  if (!me.on) return;
+  const v = $('#cam');
+  if (v.readyState >= 2 && v.videoWidth) {
+    const code = SCAN.readImage(pixels(v, v.videoWidth, v.videoHeight, 0.6), 16);
+    if (code && code === lastCode) { closeScan(); return lookup(code); } // the same answer twice in a row
+    if (code) lastCode = code;
+  }
+  setTimeout(() => scanLoop(me), 120);
+}
+async function photoScan(file) {
+  try {
+    const b = await createImageBitmap(file);
+    const code = SCAN.readImage(pixels(b, b.width, b.height, 1), 60) || SCAN.readImage(pixels(b, b.width, b.height, 0.35), 60);
+    if (!code) { $('#scanmsg').textContent = 'No barcode found in that photo. Get closer, or type the number.'; return; }
+    closeScan(); lookup(code);
+  } catch { $('#scanmsg').textContent = 'Could not read that photo.'; }
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden && cam?.stream) closeScan(); });
+document.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.target.id === 'rq') { ev.preventDefault(); ev.target.blur(); findMenu(); } });
+
+function pickCard() {
+  if (!pick) return '';
+  const t = k => pick[k] == null ? '' : Math.round(pick[k] * pick.qty);
+  return `<div class="card" id="pick" style="border-color:var(--accent)"><div class="name">Check and add</div><div class="sub">${esc(pick.src || '')}</div>
+    ${pick.warn.map(w => `<div class="down" style="font-size:14px">${esc(w)}</div>`).join('')}
+    <label style="margin-top:8px">Food<input data-p="n" value="${esc(pick.n)}"></label>
+    <div class="grid3" style="margin-top:8px"><label>How many<input type="number" step="any" inputmode="decimal" data-p="qty" value="${pick.qty}"></label>
+      <label>Calories<input type="number" step="any" inputmode="decimal" data-p="cal" value="${t('cal')}"></label><label>Protein (g)<input type="number" step="any" inputmode="decimal" data-p="p" value="${t('p')}"></label></div>
+    <div class="sub" style="margin-top:6px">One is ${esc(pick.size || '1 serving')}</div>
+    <div class="grid2" style="margin-top:10px"><button class="btn ghost" data-act="pcancel">Cancel</button><button class="btn" data-act="padd">Add</button></div></div>`;
+}
+function findCard() {
+  const list = Array.isArray(found) ? found.map((x, i) => `<button class="res" data-act="mpick" data-i="${i}"><span>${esc(x.n)}</span><span class="sub">${x.cal} cal${x.p == null ? '' : ` · ${x.p} g`}</span></button>`).join('') : found ? `<div class="sub" style="margin-top:10px">${esc(found)}</div>` : '';
+  return `<h2>Barcode</h2><div class="card"><button class="btn" data-act="scan">Scan a barcode</button></div>
+    <h2>Restaurant search</h2><div class="card"><input id="rq" value="${esc(rq)}" placeholder="Restaurant and food" aria-label="Restaurant and food" enterkeyhint="search">
+      <button class="btn" style="margin-top:8px" data-act="find">Search</button>${list}
+      <div class="sub" style="margin-top:10px">96 big US chains, numbers from 2018. For today's menu:</div><button class="chip" style="margin-top:8px" data-act="askmenu">Copy question for Claude</button></div>`;
 }
 
 // ----- progress -----
@@ -144,7 +236,7 @@ const prune = (s, id) => { const l = S.log[s]; if (l && l.ex[id] && !R.done(l.ex
 document.addEventListener('click', ev => {
   const b = ev.target.closest('[data-act]'); if (!b) return;
   const a = b.dataset.act, e = byId(b.dataset.id), i = +b.dataset.i, s = date();
-  if (a === 'tab') { tab = b.dataset.tab; day = null; scrollTo(0, 0); return render(); }
+  if (a === 'tab') { closeScan(); tab = b.dataset.tab; day = null; scrollTo(0, 0); return render(); }
   if (a === 'day') { day = b.dataset.d; tab = 'work'; scrollTo(0, 0); return render(); }
   if (a === 'finish') return finish();
   if (a === 'reopen') S.log[s].finished = false;
@@ -154,6 +246,20 @@ document.addEventListener('click', ev => {
   if (a === 'all') { const x = entry(e, s); x.sets = x.sets.map(v => v ?? x.goal); }
   if (a === 'clear') { const x = entry(e, s); x.sets = x.sets.map(() => null); x.feel = ''; x.effort = ''; prune(s, e.id); }
   if (a === 'feel') { const x = entry(e, s); x.feel = x.feel === b.dataset.k ? '' : b.dataset.k; if (x.sets[0] == null) x.sets[0] = e.reps; }
+  if (a === 'scan') { openScan(); return; }
+  if (a === 'scanclose') { closeScan(); return; }
+  if (a === 'scantype') { const n = prompt('Type the numbers under the barcode.'); if (n) { closeScan(); lookup(n); } return; }
+  if (a === 'find') { findMenu(); return; }
+  if (a === 'askmenu') { rq = ($('#rq').value || '').trim(); navigator.clipboard.writeText(ASK + rq + (rq ? '. Look up the current numbers from the restaurant.' : '')).then(() => toast('Copied. Paste it in the Claude app, then paste the answer below.'), () => toast('Could not copy.')); return; }
+  if (a === 'mpick') return choose(found[i], {src: 'MenuStat, New York City Health Department'});
+  if (a === 'pcancel') { pick = null; return render(); }
+  if (a === 'padd') {
+    if (pick.cal == null || !(pick.qty > 0)) return toast('Add the calories first.');
+    const n = (pick.n || 'Food').trim(), cal = Math.round(pick.cal * pick.qty), p = Math.round((pick.p || 0) * pick.qty);
+    (S.food[today()] ||= []).push({n: pick.qty === 1 ? n : `${n} × ${pick.qty}`, cal, p});
+    if (pick.code) S.codes[pick.code] = {n, cal: pick.cal, p: pick.p, size: pick.size};
+    pick = null; toast(`Added ${cal} calories.`);
+  }
   if (a === 'ask') { navigator.clipboard.writeText(ASK).then(() => toast('Copied. Paste it in the Claude app.'), () => toast('Could not copy.')); return; }
   if (a === 'paste') { const got = R.parseFood($('#ft').value);
     if (!got.length) return toast('No food found. Each line needs: name | calories | protein.');
@@ -179,6 +285,12 @@ document.addEventListener('click', ev => {
 document.addEventListener('change', ev => {
   const t = ev.target, k = t.dataset.in, e = byId(t.dataset.id);
   if (t.dataset.me) { S.me[t.dataset.me] = t.tagName === 'SELECT' ? t.value : t.value === '' ? null : +t.value; save(); return render(); }
+  if (t.id === 'scanfile') { if (t.files[0]) photoScan(t.files[0]); t.value = ''; return; }
+  if (t.dataset.p && pick) { const k2 = t.dataset.p, v2 = t.value === '' ? null : +t.value;
+    if (k2 === 'n') pick.n = t.value;
+    else if (k2 === 'qty') { pick.qty = v2 > 0 ? v2 : 1; for (const c of ['cal', 'p']) $(`[data-p=${c}]`).value = pick[c] == null ? '' : Math.round(pick[c] * pick.qty); }
+    else pick[k2] = v2 == null || v2 < 0 ? null : v2 / pick.qty;
+    return; }
   if (t.dataset.start) { if (t.value === '') delete S.start[t.dataset.start]; else S.start[t.dataset.start] = +t.value; return save(); }
   if (!k || !e || !editable(date())) return;
   const x = entry(e, date()), v = t.value === '' ? null : +t.value;

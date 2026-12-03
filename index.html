@@ -65,10 +65,22 @@ nav svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stro
 .wlink{display:flex;align-items:center;justify-content:center;text-decoration:none;margin-top:10px}
 textarea{background:#101015;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px;font:inherit;width:100%}
 summary{list-style:none;cursor:pointer}summary::-webkit-details-marker{display:none}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.res{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;min-height:48px;background:none;border:0;border-bottom:1px solid var(--line);color:var(--text);text-align:left;padding:10px 0}
+.res .sub{white-space:nowrap}
+#scan{position:fixed;inset:0;background:#000;z-index:5}#scan[hidden]{display:none}
+#cam{width:100%;height:100%;object-fit:cover}
+.aim{position:absolute;left:8%;right:8%;top:32%;height:22%;border:3px solid var(--accent);border-radius:16px;pointer-events:none}
+.scanbar{position:absolute;left:0;right:0;bottom:0;padding:16px 16px calc(env(safe-area-inset-bottom) + 16px);background:rgba(11,11,15,.88);display:flex;flex-direction:column;gap:10px}
+.filebtn{display:flex;align-items:center;justify-content:center;font-size:17px;color:var(--text);position:relative;overflow:hidden}.filebtn input{position:absolute;inset:0;opacity:0;font-size:60px}
+.toast{z-index:6}
 </style>
 </head>
 <body>
 <main id="app"></main>
+<div id="scan" hidden><video id="cam" playsinline muted autoplay></video><div class="aim"></div>
+  <div class="scanbar"><div id="scanmsg"></div><label class="btn ghost filebtn">Take a photo instead<input id="scanfile" type="file" accept="image/*" capture="environment"></label>
+  <div class="grid2"><button class="btn ghost" data-act="scantype">Type the number</button><button class="btn" data-act="scanclose">Close</button></div></div></div>
 <div class="toast" id="toast"></div>
 <nav>
   <button data-act="tab" data-tab="work"><svg viewBox="0 0 24 24"><path d="M6 6v12M18 6v12M3 9v6M21 9v6M6 12h12"/></svg>Workout</button>
@@ -77,6 +89,7 @@ summary{list-style:none;cursor:pointer}summary::-webkit-details-marker{display:n
 </nav>
 <script src="plan.js"></script>
 <script src="rules.js"></script>
+<script src="scan.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

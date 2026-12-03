@@ -90,6 +90,46 @@ const R = (() => {
     return rate > 0.5 ? -100 : rate < -0.5 ? 100 : 0;
   }
 
+  // ----- food lookups -----
+  const numOr = v => v === '' || v == null || isNaN(+v) ? null : +v;
+  // Open Food Facts answer -> {n, cal, p, size, warn}. People type these in, so odd numbers get a warning.
+  function parseOFF(j) {
+    const x = j && j.product;
+    if (!x || !(j.status === 1 || String(j.status).startsWith('success'))) return null;
+    const m = x.nutriments || {}, warn = [];
+    let k100 = numOr(m['energy-kcal_100g']);
+    if (k100 == null && numOr(m.energy_100g) != null) k100 = m.energy_100g / 4.184;
+    const ks = numOr(m['energy-kcal_serving']), ps = numOr(m.proteins_serving), p100 = numOr(m.proteins_100g), g = numOr(x.serving_quantity);
+    const brand = (Array.isArray(x.brands) ? x.brands[0] : String(x.brands || '').split(',')[0] || '').trim(), name = String(x.product_name || '').trim();
+    const n = (brand && !name.toLowerCase().includes(brand.toLowerCase()) ? brand + ' ' : '') + name;
+    let cal = null, p = null, size = '';
+    if (ks != null) { cal = ks; p = ps != null ? ps : p100 != null && g ? p100 * g / 100 : null; size = String(x.serving_size || '1 serving'); }
+    else if (k100 != null) { cal = k100; p = p100; size = '100 g'; warn.push('No serving size listed. These numbers are for 100 g.'); }
+    if (cal == null) warn.push('No calories listed. Type them from the label.');
+    else if (p == null) warn.push('No protein listed. Type it from the label.');
+    if (ks != null && g && g < 10) warn.push('The serving size looks very small.');
+    if (ks != null && k100 != null && g && Math.abs(ks - k100 * g / 100) > Math.max(15, ks * 0.25)) warn.push('The numbers do not agree with each other.');
+    if (k100 != null && k100 > 920) warn.push('The calories look too high.');
+    return {n: n.slice(0, 60) || 'Food', cal, p, size: size.slice(0, 40), warn};
+  }
+  // "mcdonalds big mac" -> a question for New York City's MenuStat data (96 chains, newest year 2018).
+  function menuWords(text) {
+    return String(text).toUpperCase().replace(/CHICK ?-?FIL ?-?A\b/g, 'CHICK FIL').replace(/['’.]/g, '').split(/[^A-Z0-9]+/)
+      .filter(w => w && !['AND', 'THE', 'WITH', 'A', 'AT', 'FROM'].includes(w)).map(w => w.length > 3 && w.endsWith('S') ? w.slice(0, -1) : w).slice(0, 7);
+  }
+  function menuUrl(text) {
+    const words = menuWords(text);
+    if (!words.length) return null;
+    const f = "upper(replace(replace(replace(restaurant_item_name,'''',''),'-',' '),'.',''))";
+    const where = "year='2018' AND calories IS NOT NULL AND " + words.map(w => `${f} like '%${w}%'`).join(' AND ');
+    return 'https://data.cityofnewyork.us/resource/qgc5-ecnb.json?' + new URLSearchParams({$select: 'restaurant,item_name,serving_size_household,calories,protein', $where: where, $limit: '300'});
+  }
+  function menuRows(rows, text = '') {
+    const seen = new Set(), first = menuWords(text)[0] || '', away = r => r.n.toUpperCase().startsWith(first) ? 0 : 1; // the restaurant named first, first
+    return rows.map(r => ({n: `${r.restaurant || ''} ${r.item_name || ''}`.trim().slice(0, 80), cal: numOr(r.calories), p: numOr(r.protein), size: String(r.serving_size_household || '1 order').slice(0, 40), warn: ['From 2018. The menu may have changed.'].concat(numOr(r.protein) == null ? ['No protein listed.'] : [])}))
+      .filter(r => r.cal != null && r.cal <= 5000 && !seen.has(r.n + r.cal) && seen.add(r.n + r.cal)).sort((a, b) => away(a) - away(b) || a.n.length - b.n.length).slice(0, 30);
+  }
+
   // What the home-screen widget needs: the streak, the last finished day and this week's dots.
   function widgetData(P, S, today) {
     const n = streak(S, today), mon = weekStart(today);
@@ -111,6 +151,6 @@ const R = (() => {
     return out;
   }
 
-  return {widgetData, parseFood, iso, addDays, dayIdx, weekStart, daysBetween, abWeek, exOn, done, grows, usesW, baseGoal, missed, target, dayDone, streak, weightNow, calGoal, calChange};
+  return {parseOFF, menuWords, menuUrl, menuRows, widgetData, parseFood, iso, addDays, dayIdx, weekStart, daysBetween, abWeek, exOn, done, grows, usesW, baseGoal, missed, target, dayDone, streak, weightNow, calGoal, calChange};
 })();
 if (typeof module !== 'undefined') module.exports = R;
