@@ -1,5 +1,5 @@
 // All the rules, with no screen code, so they can be tested with node (test.js).
-// Saved data S: {anchor: Monday of the first A week, flip, log: {date: {finished, ex: {id: entry}}}, ...}
+// Saved data S: {anchor: Monday of the first A week, flip, start: {id: first weight}, log: {date: {finished, ex: {id: entry}}}, ...}
 // entry: {w: weight or mph, goal: the target for each set, sets: [done or null], feel, effort, txt}
 // Targets are worked out from the log each time, so fixing a logged day fixes everything after it.
 const R = (() => {
@@ -31,10 +31,10 @@ const R = (() => {
     const days = Object.keys(S.log).filter(d => d < s && done(S.log[d].ex[e.id])).sort();
     if (!grows(e)) {
       const last = days.length ? S.log[days[days.length - 1]].ex[e.id] : null;
-      return {v: last ? last.w ?? null : null, note: '', txt: last ? last.txt || '' : '', last};
+      return {v: last?.w ?? S.start?.[e.id] ?? null, note: '', txt: last ? last.txt || '' : '', last};
     }
     const real = days.filter(d => valueOf(e, S.log[d].ex[e.id]) != null);
-    if (!real.length) return {v: usesW(e) ? null : baseGoal(e), note: ''};
+    if (!real.length) return {v: usesW(e) ? S.start?.[e.id] ?? null : baseGoal(e), note: ''};
     const lastDay = real[real.length - 1], x = S.log[lastDay].ex[e.id];
     let v = valueOf(e, x), note = '';
     if (e.unit === 'min') { // the run: what it felt like decides

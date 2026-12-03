@@ -1,6 +1,6 @@
 // The screens. Rules are in rules.js, the workout plan is in plan.js.
 const KEY = 'lift.v2';
-const blank = () => ({anchor: R.weekStart(R.iso(new Date())), flip: false, log: {}, food: {}, meals: [], body: [], me: {}, calAdj: 0, adjAt: null});
+const blank = () => ({anchor: R.weekStart(R.iso(new Date())), flip: false, start: {}, log: {}, food: {}, meals: [], body: [], me: {}, calAdj: 0, adjAt: null});
 let S = Object.assign(blank(), JSON.parse(localStorage.getItem(KEY) || '{}'));
 const save = () => localStorage.setItem(KEY, JSON.stringify(S));
 const today = () => R.iso(new Date());
@@ -33,7 +33,7 @@ function card(e, s) {
   const per = e.per ? ` / ${e.per}` : '';
   const amount = isRound(e) ? `${e.sets} rounds` : e.reps === 'fail' ? `${e.sets} × to failure` : isRun(e) ? `${e.reps} min` : `${e.sets} × ${x.goal}${u}${per}`;
   let aim = '';
-  if (e.prog === 'lb') aim = t.v == null ? 'first time: enter your weight' : `${t.v} ${PLAN.unit}`;
+  if (e.prog === 'lb' || (e.prog === 'manual' && t.v != null)) aim = t.v == null ? 'first time: enter your weight' : `${t.v} ${PLAN.unit}`;
   if (e.prog === 'speed') aim = t.v == null ? 'first time: enter your speed' : `${t.v} mph`;
   if (e.prog === 'max' && t.last) aim = `beat ${Math.max(...t.last.sets.map(v => v || 0))}${u}`;
   const note = t.note ? ` · <span class="${t.note.startsWith('up') ? 'up' : 'down'}">${t.note}</span>` : '';
@@ -110,9 +110,12 @@ function viewProg() {
     const next = R.grows(e) && t.v != null ? `${t.v}${e.prog === 'lb' ? ' ' + PLAN.unit : e.prog === 'speed' ? ' mph' : U[e.unit] || ''}` : '';
     return `<details class="card"><summary class="row"><span class="name">${esc(e.name)}</span><span><b>${next}</b> <span class="${t.note.startsWith('up') ? 'up' : 'down'}">${t.note.startsWith('up') ? '▲' : t.note ? '▼' : ''}</span></span></summary>
       ${ds.slice(0, 26).map(d => `<div class="row target" style="padding-top:6px"><span>${fmt(d)}</span><span>${esc(show(e, S.log[d].ex[e.id]))}</span></div>`).join('')}</details>`; }).join('');
+  const begin = allEx().filter(e => (R.usesW(e) || (e.prog === 'manual' && !e.parts)) && !days.some(d => R.done(S.log[d].ex[e.id]) && S.log[d].ex[e.id].w != null))
+    .map(e => `<label class="row" style="padding-top:8px;color:var(--text);font-size:15px"><span>${esc(e.name)}</span><input class="w-in" style="flex:none" type="number" step="any" inputmode="decimal" placeholder="${e.prog === 'speed' ? 'mph' : PLAN.unit}" data-start="${e.id}" value="${S.start[e.id] ?? ''}"></label>`).join('');
   return `<header><div><h1>Progress</h1></div></header>
     <div class="card"><div class="sub">Streak</div><div class="big">${st.n} <span style="font-size:22px">day${st.n === 1 ? '' : 's'}</span></div><div class="sub" style="margin:8px 0 12px">Best: ${st.best}</div>${dots(today())}</div>
     <h2>Weight log (next target on the right)</h2>${logs || '<p class="sub">Log a workout and it shows here.</p>'}
+    ${begin ? `<h2>Starting weights</h2><details class="card"><summary class="row"><span class="name">Enter what you lift now</span><span class="sub">tap to open</span></summary><div class="sub" style="margin:6px 0">Once you log an exercise, it leaves this list.</div>${begin}</details>` : ''}
     <h2>Settings</h2><div class="card"><div class="row"><span>This is week ${R.abWeek(S, today())}</span><button class="chip" data-act="flip">Switch to ${R.abWeek(S, today()) === 'A' ? 'B' : 'A'}</button></div>
       <div class="row" style="margin-top:12px"><span>Backup</span><span><button class="chip" data-act="backup">Copy</button> <button class="chip" data-act="restore">Restore</button></span></div>
       <div class="sub" style="margin-top:8px">Your data is only on this phone. Copy it now and then, and paste it in Notes.</div></div>`;
@@ -158,6 +161,7 @@ document.addEventListener('click', ev => {
 document.addEventListener('change', ev => {
   const t = ev.target, k = t.dataset.in, e = byId(t.dataset.id);
   if (t.dataset.me) { S.me[t.dataset.me] = t.tagName === 'SELECT' ? t.value : t.value === '' ? null : +t.value; save(); return render(); }
+  if (t.dataset.start) { if (t.value === '') delete S.start[t.dataset.start]; else S.start[t.dataset.start] = +t.value; return save(); }
   if (!k || !e || !editable(date())) return;
   const x = entry(e, date()), v = t.value === '' ? null : +t.value;
   if (k === 'w') { const aim = R.target(PLAN, S, e, date()).v; x.w = v; if (aim && v > aim * 1.5) toast(`That is a big jump from ${aim}. Check the number.`); }
