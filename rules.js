@@ -90,6 +90,27 @@ const R = (() => {
     return rate > 0.5 ? -100 : rate < -0.5 ? 100 : 0;
   }
 
-  return {iso, addDays, dayIdx, weekStart, daysBetween, abWeek, exOn, done, grows, usesW, baseGoal, missed, target, dayDone, streak, weightNow, calGoal, calChange};
+  // What the home-screen widget needs: the streak, the last finished day and this week's dots.
+  function widgetData(P, S, today) {
+    const n = streak(S, today), mon = weekStart(today);
+    let last = '';
+    for (const d of Object.keys(S.log).filter(d => dayDone(S, d, today)).sort()) last = d;
+    return {n: n.n, best: n.best, last, mon, done: P.days.map((_, i) => dayDone(S, addDays(mon, i), today) ? 1 : 0).join(''), titles: P.days.map(d => d.title)};
+  }
+  // Lines like "Chicken bowl | 650 | 45" from Claude.
+  function parseFood(text) {
+    const out = [];
+    for (const l of String(text).split('\n')) {
+      const c = l.split('|').map(x => x.replace(/[*_`]/g, '').trim()).filter(x => x);
+      if (c.length < 3) continue;
+      const num = t => /^[~≈]?\s*[\d,]+(\.\d+)?\s*(k?cal|calories|g|grams)?$/i.test(t) ? Math.round(parseFloat(t.replace(/[^\d.]/g, ''))) : null;
+      const cal = num(c[1]), pr = num(c[2]), name = c[0].replace(/^([-•]\s+|\d+[.)]\s+)/, '').slice(0, 60);
+      if (cal == null || pr == null || !name || cal > 5000 || pr > 400) continue;
+      out.push({n: name, cal, p: pr});
+    }
+    return out;
+  }
+
+  return {widgetData, parseFood, iso, addDays, dayIdx, weekStart, daysBetween, abWeek, exOn, done, grows, usesW, baseGoal, missed, target, dayDone, streak, weightNow, calGoal, calChange};
 })();
 if (typeof module !== 'undefined') module.exports = R;

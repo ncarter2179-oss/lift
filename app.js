@@ -10,6 +10,10 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', 
 const allEx = () => [...new Map(PLAN.days.flatMap(d => d.ex).map(e => [e.id, e])).values()];
 const byId = id => allEx().find(e => e.id === id);
 
+const ASK = 'Estimate the calories and protein for the food in my photo (or that I describe below). Use what I tell you about portions, and the restaurant if I name one. Reply with only one line per food and nothing else, in exactly this form:\nname | calories | protein in grams\n\nMy notes: ';
+let widgetText = '';
+const widgetLink = () => 'scriptable:///run/Lift%20Streak?d=' + encodeURIComponent(JSON.stringify(R.widgetData(PLAN, S, today())));
+
 let tab = 'work', day = null, seenDay = today(), warned = '';
 const date = () => day || today();
 const editable = s => s === today() || s === R.addDays(today(), -1); // yesterday stays open, in case you forgot to log
@@ -63,7 +67,7 @@ function viewWork() {
   const state = s === today() ? '' : s > today() ? 'Coming up. You can log it on the day.' : editable(s) ? 'Yesterday. You can still log it.' : 'This day is closed.';
   return `<header><div><div class="sub">${fmt(s)} · Week ${R.abWeek(S, s)}</div><h1>${esc(d.title)}</h1></div><div class="chip">🔥 ${R.streak(S, today()).n}</div></header>
     ${dots(s)}${state ? `<div class="banner">${state}</div>` : ''}${R.exOn(PLAN, S, s).map(e => card(e, s)).join('')}
-    ${editable(s) ? l?.finished ? '<button class="btn done" data-act="reopen">Done. Tap to change it</button>' : '<button class="btn" data-act="finish">Finish workout</button>' : ''}
+    ${editable(s) ? l?.finished ? '<button class="btn done" data-act="reopen">Done. Tap to change it</button>' + (S.widget ? `<a class="btn wlink" href="${esc(widgetLink())}">Update widget</a>` : '') : '<button class="btn" data-act="finish">Finish workout</button>' : ''}
     <p class="sub" style="text-align:center">Tap a set when you finish it. Tap again if you got fewer reps.</p>`;
 }
 
@@ -93,6 +97,10 @@ function viewFood() {
       <div class="grid2" style="margin-top:8px"><input id="fc" type="number" inputmode="numeric" placeholder="Calories" aria-label="Calories"><input id="fp" type="number" inputmode="numeric" placeholder="Protein (g)" aria-label="Protein"></div>
       <button class="btn" style="margin-top:10px" data-act="addfood">Add</button>
       ${S.meals.length ? `<div class="sub" style="margin:12px 0 6px">Quick add</div><div class="meals">${S.meals.map((x, i) => `<button class="chip" data-act="meal" data-i="${i}">${esc(x.n)} · ${x.cal}</button>`).join('')}</div>` : ''}</div>
+    <h2>Photo or restaurant, with Claude</h2><div class="card"><div class="sub">1. Tap Copy question. 2. In the Claude app, add your photo, paste, add notes, and send. 3. Copy the answer, paste it here, fix any number that looks off, then tap Add these.</div>
+      <button class="btn ghost" style="margin:10px 0" data-act="ask">Copy question</button>
+      <textarea id="ft" rows="3" placeholder="Paste Claude's answer here" aria-label="Claude's answer"></textarea>
+      <button class="btn" style="margin-top:8px" data-act="paste">Add these</button></div>
     <h2>Today</h2>${list.length ? list.map((x, i) => `<div class="card row"><div><div class="name">${esc(x.n)}</div><div class="target">${x.cal} cal · ${x.p} g protein</div></div>
       <div style="white-space:nowrap"><button class="link" data-act="star" data-i="${i}">Save</button><button class="link" data-act="delfood" data-i="${i}">Remove</button></div></div>`).join('') : '<p class="sub">Nothing yet today.</p>'}
     <h2>Body weight</h2><div class="card"><div class="row"><input id="bw" type="number" step="any" inputmode="decimal" placeholder="Today's weight (${PLAN.unit})" aria-label="Today's weight"><button class="btn" style="width:auto;padding:0 20px;height:44px" data-act="bw">Save</button></div>
@@ -116,6 +124,9 @@ function viewProg() {
     <div class="card"><div class="sub">Streak</div><div class="big">${st.n} <span style="font-size:22px">day${st.n === 1 ? '' : 's'}</span></div><div class="sub" style="margin:8px 0 12px">Best: ${st.best}</div>${dots(today())}</div>
     <h2>Weight log (next target on the right)</h2>${logs || '<p class="sub">Log a workout and it shows here.</p>'}
     ${begin ? `<h2>Starting weights</h2><details class="card"><summary class="row"><span class="name">Enter what you lift now</span><span class="sub">tap to open</span></summary><div class="sub" style="margin:6px 0">Once you log an exercise, it leaves this list.</div>${begin}</details>` : ''}
+    <h2>Widget</h2><div class="card"><div class="sub">Needs the free Scriptable app. 1. Tap Copy script. 2. In Scriptable: + at the top right, paste, rename it Lift Streak (exactly), Done. 3. Come back, tap Turn on, then Update widget. 4. On your home screen: hold, Edit, Add Widget, Scriptable, small. Hold the widget, Edit Widget, choose Lift Streak.</div>
+      <div class="row" style="margin-top:10px"><button class="chip" data-act="copyw">Copy script</button><button class="chip" data-act="wonoff">${S.widget ? 'Turn off' : 'Turn on'}</button></div>
+      ${S.widget ? `<a class="btn wlink" style="margin-top:12px" href="${esc(widgetLink())}">Update widget</a>` : ''}</div>
     <h2>Settings</h2><div class="card"><div class="row"><span>This is week ${R.abWeek(S, today())}</span><button class="chip" data-act="flip">Switch to ${R.abWeek(S, today()) === 'A' ? 'B' : 'A'}</button></div>
       <div class="row" style="margin-top:12px"><span>Backup</span><span><button class="chip" data-act="backup">Copy</button> <button class="chip" data-act="restore">Restore</button></span></div>
       <div class="sub" style="margin-top:8px">Your data is only on this phone. Copy it now and then, and paste it in Notes.</div></div>`;
@@ -143,6 +154,13 @@ document.addEventListener('click', ev => {
   if (a === 'all') { const x = entry(e, s); x.sets = x.sets.map(v => v ?? x.goal); }
   if (a === 'clear') { const x = entry(e, s); x.sets = x.sets.map(() => null); x.feel = ''; x.effort = ''; prune(s, e.id); }
   if (a === 'feel') { const x = entry(e, s); x.feel = x.feel === b.dataset.k ? '' : b.dataset.k; if (x.sets[0] == null) x.sets[0] = e.reps; }
+  if (a === 'ask') { navigator.clipboard.writeText(ASK).then(() => toast('Copied. Paste it in the Claude app.'), () => toast('Could not copy.')); return; }
+  if (a === 'paste') { const got = R.parseFood($('#ft').value);
+    if (!got.length) return toast('No food found. Each line needs: name | calories | protein.');
+    (S.food[today()] ||= []).push(...got); toast(`Added ${got.length}: ${got.reduce((x, f) => x + f.cal, 0)} calories.`); }
+  if (a === 'copyw') { if (!widgetText) return toast('Not ready yet. Try again in a moment.');
+    navigator.clipboard.writeText(widgetText).then(() => toast('Copied. Paste it in Scriptable.'), () => toast('Could not copy.')); return; }
+  if (a === 'wonoff') S.widget = !S.widget;
   if (a === 'flip') S.flip = !S.flip;
   if (a === 'backup') { navigator.clipboard.writeText(JSON.stringify(S)).then(() => toast('Copied. Paste it in Notes.'), () => toast('Could not copy.')); return; }
   if (a === 'restore') { const t = prompt('Paste your backup. It replaces what is on this phone.'); if (!t) return;
@@ -172,4 +190,5 @@ document.addEventListener('change', ev => {
 });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && seenDay !== today()) render(); });
 save(); render();
+fetch('widget.js').then(r => r.text()).then(t => { widgetText = t; }, () => {});
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
