@@ -2,7 +2,7 @@
 const KEY = 'lift.v2';
 const blank = () => ({anchor: R.weekStart(R.iso(new Date())), flip: false, start: {}, log: {}, food: {}, meals: [], body: [], codes: {}, me: {}, calAdj: 0, adjAt: null});
 let S = Object.assign(blank(), JSON.parse(localStorage.getItem(KEY) || '{}'));
-const save = () => localStorage.setItem(KEY, JSON.stringify(S));
+const save = () => { localStorage.setItem(KEY, JSON.stringify(S)); pushWidget(); };
 const today = () => R.iso(new Date());
 const fmt = s => new Date(s + 'T12:00').toLocaleDateString(undefined, {weekday: 'short', month: 'short', day: 'numeric'});
 const $ = s => document.querySelector(s);
@@ -12,7 +12,6 @@ const byId = id => allEx().find(e => e.id === id);
 
 const ASK = 'Estimate the calories and protein for the food in my photo (or that I describe below). Use what I tell you about portions, and the restaurant if I name one. Reply with only one line per food and nothing else, in exactly this form:\nname | calories | protein in grams\n\nMy notes: ';
 let widgetText = '';
-const widgetLink = () => 'scriptable:///run/Lift%20Streak?d=' + encodeURIComponent(JSON.stringify(R.widgetData(PLAN, S, today())));
 
 let tab = 'work', day = null, seenDay = today(), warned = '';
 const date = () => day || today();
@@ -67,7 +66,7 @@ function viewWork() {
   const state = s === today() ? '' : s > today() ? 'Coming up. You can log it on the day.' : editable(s) ? 'Yesterday. You can still log it.' : 'This day is closed.';
   return `<header><div><div class="sub">${fmt(s)} · Week ${R.abWeek(S, s)}</div><h1>${esc(d.title)}</h1></div><div class="chip">🔥 ${R.streak(S, today()).n}</div></header>
     ${dots(s)}${state ? `<div class="banner">${state}</div>` : ''}${R.exOn(PLAN, S, s).map(e => card(e, s)).join('')}
-    ${editable(s) ? l?.finished ? '<button class="btn done" data-act="reopen">Done. Tap to change it</button>' + (S.widget ? `<a class="btn wlink" href="${esc(widgetLink())}">Update widget</a>` : '') : '<button class="btn" data-act="finish">Finish workout</button>' : ''}
+    ${editable(s) ? l?.finished ? '<button class="btn done" data-act="reopen">Done. Tap to change it</button>' : '<button class="btn" data-act="finish">Finish workout</button>' : ''}
     <p class="sub" style="text-align:center">Tap a set when you finish it. Tap again if you got fewer reps.</p>`;
 }
 
@@ -80,6 +79,26 @@ function finish() {
   const ups = list.filter(e => R.grows(e) && R.done(l.ex[e.id])).map(e => [e, R.target(PLAN, S, e, R.addDays(s, 1))]).filter(([, t]) => t.note.startsWith('up'));
   toast('Saved.' + ups.slice(0, 6).map(([e, t]) => `\n${e.name}: ${t.v}${e.prog === 'lb' ? ' ' + PLAN.unit : e.prog === 'speed' ? ' mph' : U[e.unit] || ''} next time`).join(''));
 }
+
+// ----- widget: Lift sends the streak, the Scriptable widget picks it up -----
+// Only R.widgetData leaves the phone (streak, days done, workout names). The topic is a long random secret.
+let sending = false;
+async function pushWidget() {
+  if (!S.widget || !S.topic || sending || !navigator.onLine) return;
+  const body = JSON.stringify(R.widgetData(PLAN, S, today()));
+  if (S.sent && S.sent.body === body && Date.now() - S.sent.t < 3 * 36e5) return; // messages last 12 hours, so send again now and then
+  sending = true;
+  let ok = false;
+  try {
+    const r = await fetch('https://ntfy.sh/' + S.topic, {method: 'POST', body, keepalive: true, signal: AbortSignal.timeout(12000)});
+    if (r.ok) { ok = true; S.sent = {body, t: Date.now()}; localStorage.setItem(KEY, JSON.stringify(S)); }
+  } catch { /* tried again on the next change, or when Lift is opened */ }
+  sending = false;
+  if (ok) pushWidget(); // in case something changed while it was sending
+}
+const newTopic = () => 'lift-' + [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
+window.addEventListener('online', pushWidget);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) pushWidget(); });
 
 // ----- food -----
 function viewFood() {
@@ -216,9 +235,9 @@ function viewProg() {
     <div class="card"><div class="sub">Streak</div><div class="big">${st.n} <span style="font-size:22px">day${st.n === 1 ? '' : 's'}</span></div><div class="sub" style="margin:8px 0 12px">Best: ${st.best}</div>${dots(today())}</div>
     <h2>Weight log (next target on the right)</h2>${logs || '<p class="sub">Log a workout and it shows here.</p>'}
     ${begin ? `<h2>Starting weights</h2><details class="card"><summary class="row"><span class="name">Enter what you lift now</span><span class="sub">tap to open</span></summary><div class="sub" style="margin:6px 0">Once you log an exercise, it leaves this list.</div>${begin}</details>` : ''}
-    <h2>Widget</h2><div class="card"><div class="sub">Needs the free Scriptable app. 1. Tap Copy script. 2. In Scriptable: + at the top right, paste, rename it Lift Streak (exactly), Done. 3. Come back, tap Turn on, then Update widget. 4. On your home screen: hold, Edit, Add Widget, Scriptable, small. Hold the widget, Edit Widget, choose Lift Streak.</div>
-      <div class="row" style="margin-top:10px"><button class="chip" data-act="copyw">Copy script</button><button class="chip" data-act="wonoff">${S.widget ? 'Turn off' : 'Turn on'}</button></div>
-      ${S.widget ? `<a class="btn wlink" style="margin-top:12px" href="${esc(widgetLink())}">Update widget</a>` : ''}</div>
+    <h2>Widget</h2><div class="card"><div class="sub">Needs the free Scriptable app. 1. Tap Copy script. 2. In Scriptable: + at the top right, paste, name it Lift Streak, Done. 3. On your home screen: hold, Edit, Add Widget, Scriptable, small. Hold the widget, Edit Widget, choose Lift Streak. After that it updates itself.</div>
+      <div class="row" style="margin-top:10px"><button class="chip" data-act="copyw">Copy script</button>${S.widget ? '<button class="chip" data-act="woff">Turn off</button>' : ''}</div>
+      <div class="sub" style="margin-top:8px">${S.widget ? (S.sent ? 'On. Last sent ' + new Date(S.sent.t).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'}) + '.' : 'On. Nothing sent yet.') : 'Off.'} It sends only your streak, the days you trained and workout names, through ntfy.sh.</div></div>
     <h2>Settings</h2><div class="card"><div class="row"><span>This is week ${R.abWeek(S, today())}</span><button class="chip" data-act="flip">Switch to ${R.abWeek(S, today()) === 'A' ? 'B' : 'A'}</button></div>
       <div class="row" style="margin-top:12px"><span>Backup</span><span><button class="chip" data-act="backup">Copy</button> <button class="chip" data-act="restore">Restore</button></span></div>
       <div class="sub" style="margin-top:8px">Your data is only on this phone. Copy it now and then, and paste it in Notes.</div></div>`;
@@ -265,8 +284,9 @@ document.addEventListener('click', ev => {
     if (!got.length) return toast('No food found. Each line needs: name | calories | protein.');
     (S.food[today()] ||= []).push(...got); toast(`Added ${got.length}: ${got.reduce((x, f) => x + f.cal, 0)} calories.`); }
   if (a === 'copyw') { if (!widgetText) return toast('Not ready yet. Try again in a moment.');
-    navigator.clipboard.writeText(widgetText).then(() => toast('Copied. Paste it in Scriptable.'), () => toast('Could not copy.')); return; }
-  if (a === 'wonoff') S.widget = !S.widget;
+    S.topic ||= newTopic(); S.widget = true; S.sent = null;
+    navigator.clipboard.writeText(widgetText.replace('__TOPIC__', S.topic)).then(() => toast('Copied. Paste it in Scriptable.'), () => toast('Could not copy.')); }
+  if (a === 'woff') { S.widget = false; S.topic = null; S.sent = null; toast('Widget off. Delete the script in Scriptable too.'); }
   if (a === 'flip') S.flip = !S.flip;
   if (a === 'backup') { navigator.clipboard.writeText(JSON.stringify(S)).then(() => toast('Copied. Paste it in Notes.'), () => toast('Could not copy.')); return; }
   if (a === 'restore') { const t = prompt('Paste your backup. It replaces what is on this phone.'); if (!t) return;
@@ -301,6 +321,7 @@ document.addEventListener('change', ev => {
   save();
 });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && seenDay !== today()) render(); });
+if (S.widget && !S.topic) S.widget = false; // set up before the widget updated itself
 save(); render();
 fetch('widget.js').then(r => r.text()).then(t => { widgetText = t; }, () => {});
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

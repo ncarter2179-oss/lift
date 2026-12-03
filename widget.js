@@ -1,13 +1,21 @@
-// Lift streak widget for the Scriptable app. Name this script exactly: Lift Streak
-// Lift sends it the streak through a link; it shows it on the home screen.
-const p = args.queryParameters || {};
-if (p.d) {
-  let j = p.d;
-  try { JSON.parse(j); } catch (e) { j = decodeURIComponent(j); }
-  JSON.parse(j); // stops here if the link was cut off, so old data is kept
-  Keychain.set('lift', j);
-}
-const data = Keychain.contains('lift') ? JSON.parse(Keychain.get('lift')) : null;
+// Lift streak widget for the Scriptable app. It updates itself: nothing to tap.
+const TOPIC = '__TOPIC__';
+
+const good = d => d && Number.isInteger(d.n) && typeof d.last === 'string' && /^[01]{7}$/.test(d.done) && Array.isArray(d.titles) && d.titles.length === 7;
+let data = null;
+if (Keychain.contains('lift')) { try { data = JSON.parse(Keychain.get('lift')); } catch (e) {} }
+if (!good(data)) data = null;
+try { // the newest streak Lift sent; with no signal the last one is kept
+  const r = new Request(`https://ntfy.sh/${TOPIC}/json?poll=1&since=latest`);
+  r.timeoutInterval = 10;
+  for (const l of (await r.loadString()).split('\n')) {
+    if (!l.trim()) continue;
+    const m = JSON.parse(l);
+    if (m.event !== 'message') continue;
+    const d = JSON.parse(m.message);
+    if (good(d)) { data = d; Keychain.set('lift', JSON.stringify(d)); }
+  }
+} catch (e) {}
 
 const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const now = new Date();
@@ -31,7 +39,7 @@ if (!data) {
   line('LIFT', Font.boldSystemFont(12), ORANGE);
   w.addSpacer(6);
   line('Open Lift and', Font.systemFont(13), TEXT);
-  line('tap Update widget', Font.systemFont(13), TEXT);
+  line('finish a workout', Font.systemFont(13), TEXT);
 } else {
   line(n > 0 ? 'STREAK 🔥' : 'STREAK', Font.boldSystemFont(12), DIM);
   w.addSpacer(2);
@@ -50,6 +58,6 @@ if (!data) {
   w.addSpacer(6);
   line(doneToday ? 'Done today' : 'Today: ' + data.titles[idx], Font.mediumSystemFont(12), TEXT);
 }
-w.refreshAfterDate = new Date(Date.now() + 30 * 60 * 1000);
+w.refreshAfterDate = new Date(Date.now() + 15 * 60 * 1000);
 if (!config.runsInWidget) await w.presentSmall(); else Script.setWidget(w);
 Script.complete();
