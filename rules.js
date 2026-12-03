@@ -1,0 +1,95 @@
+// All the rules, with no screen code, so they can be tested with node (test.js).
+// Saved data S: {anchor: Monday of the first A week, flip, log: {date: {finished, ex: {id: entry}}}, ...}
+// entry: {w: weight or mph, goal: the target for each set, sets: [done or null], feel, effort, txt}
+// Targets are worked out from the log each time, so fixing a logged day fixes everything after it.
+const R = (() => {
+  const iso = d => { const t = new Date(d); t.setMinutes(t.getMinutes() - t.getTimezoneOffset()); return t.toISOString().slice(0, 10); };
+  const addDays = (s, n) => { const d = new Date(s + 'T12:00'); d.setDate(d.getDate() + n); return iso(d); };
+  const dayIdx = s => (new Date(s + 'T12:00').getDay() + 6) % 7; // 0 = Monday
+  const weekStart = s => addDays(s, -dayIdx(s));
+  const daysBetween = (a, b) => Math.round((new Date(b + 'T12:00') - new Date(a + 'T12:00')) / 864e5);
+  const tidy = v => Math.round(v * 100) / 100;
+
+  const abWeek = (S, s) => (Math.abs(daysBetween(S.anchor, weekStart(s)) / 7) + (S.flip ? 1 : 0)) % 2 ? 'B' : 'A';
+  const exOn = (P, S, s) => P.days[dayIdx(s)].ex.filter(e => !e.ab || e.ab === abWeek(S, s));
+  const done = x => !!x && x.sets.some(v => v != null);
+  const grows = e => ['lb', 'sec', 'reps', 'speed'].includes(e.prog);
+  const usesW = e => e.prog === 'lb' || e.prog === 'speed';
+  const baseGoal = e => typeof e.reps === 'number' ? e.reps : 1;
+  const valueOf = (e, x) => usesW(e) ? x.w : x.goal;
+
+  // Scheduled days for this exercise after `last` and before `s`.
+  function missed(P, S, id, last, s) {
+    let n = 0;
+    for (let d = addDays(last, 1); d < s; d = addDays(d, 1)) if (exOn(P, S, d).some(e => e.id === id)) n++;
+    return n;
+  }
+
+  // Every set hit: up one step. Not hit: same. One missed day: same.
+  // Each missed day after that: down `drop`. Never under 85% of the best.
+  function target(P, S, e, s) {
+    const days = Object.keys(S.log).filter(d => d < s && done(S.log[d].ex[e.id])).sort();
+    if (!grows(e)) {
+      const last = days.length ? S.log[days[days.length - 1]].ex[e.id] : null;
+      return {v: last ? last.w ?? null : null, note: '', txt: last ? last.txt || '' : '', last};
+    }
+    const real = days.filter(d => valueOf(e, S.log[d].ex[e.id]) != null);
+    if (!real.length) return {v: usesW(e) ? null : baseGoal(e), note: ''};
+    const lastDay = real[real.length - 1], x = S.log[lastDay].ex[e.id];
+    let v = valueOf(e, x), note = '';
+    if (e.unit === 'min') { // the run: what it felt like decides
+      if (x.feel === 'easy') { v += e.step; note = `up ${e.step}`; }
+      if (x.feel === 'hard') { v -= e.step; note = `down ${e.step}`; }
+    } else if (x.sets.every(n => n != null && n >= x.goal)) { v += e.step; note = `up ${e.step}`; }
+    const m = missed(P, S, e.id, lastDay, s);
+    if (m >= 2) {
+      const best = Math.max(...real.map(d => valueOf(e, S.log[d].ex[e.id])));
+      const floor = Math.ceil(best * 0.85 / e.step - 1e-9) * e.step;
+      const low = Math.max(floor, v - (m - 1) * (e.drop || e.step));
+      if (low < v) { v = low; note = `down, ${m} missed`; }
+    }
+    return {v: tidy(v), note};
+  }
+
+  // A day counts once it is finished. A past day also counts if any set was logged.
+  const dayDone = (S, d, today) => { const l = S.log[d]; return !!l && Object.values(l.ex).some(done) && (!!l.finished || d < today); };
+  function streak(S, today) {
+    let n = 0;
+    for (let d = dayDone(S, today, today) ? today : addDays(today, -1); dayDone(S, d, today); d = addDays(d, -1)) n++;
+    let best = 0, run = 0, prev = null;
+    for (const d of Object.keys(S.log).filter(d => dayDone(S, d, today)).sort()) {
+      run = prev && addDays(prev, 1) === d ? run + 1 : 1; best = Math.max(best, run); prev = d;
+    }
+    return {n, best};
+  }
+
+  // ----- food -----
+  const weightNow = (S, today) => {
+    const v = S.body.filter(b => b.date > addDays(today, -7)).map(b => b.lb);
+    if (v.length) return v.reduce((a, c) => a + c) / v.length;
+    return S.body.length ? S.body[S.body.length - 1].lb : +S.me.lb || 0;
+  };
+  const mode = (me, lb) => me.hi && lb > me.hi ? 'trim' : me.lo && lb < me.lo ? 'build' : 'hold';
+  function calGoal(S, today) {
+    const m = S.me, lb = weightNow(S, today);
+    if (!m.age || !m.ft || !lb || !m.sex) return null;
+    const bmr = 10 * lb * 0.4536 + 6.25 * (m.ft * 12 + (+m.inch || 0)) * 2.54 - 5 * m.age + (m.sex === 'f' ? -161 : 5); // Mifflin-St Jeor
+    const md = mode(m, lb);
+    return {mode: md, cal: Math.round((bmr * 1.55 + {trim: -250, hold: 0, build: 250}[md] + S.calAdj) / 10) * 10, protein: Math.round(lb * 0.9 / 5) * 5};
+  }
+  // At most every 2 weeks: this week's average weight against last week's. Returns the calorie change.
+  function calChange(S, today) {
+    const b = S.body;
+    if (b.length < 4 || daysBetween(b[0].date, today) < 14 || (S.adjAt && daysBetween(S.adjAt, today) < 14)) return 0;
+    const avg = (from, to) => { const v = b.filter(x => x.date > from && x.date <= to).map(x => x.lb); return v.length ? v.reduce((a, c) => a + c) / v.length : null; };
+    const now = avg(addDays(today, -7), today), before = avg(addDays(today, -14), addDays(today, -7));
+    if (now == null || before == null) return 0;
+    const rate = now - before, md = mode(S.me, now);
+    if (md === 'trim') return rate > -0.25 ? -150 : rate < -1.5 ? 150 : 0;
+    if (md === 'build') return rate < 0.1 ? 150 : rate > 0.75 ? -150 : 0;
+    return rate > 0.5 ? -100 : rate < -0.5 ? 100 : 0;
+  }
+
+  return {iso, addDays, dayIdx, weekStart, daysBetween, abWeek, exOn, done, grows, usesW, baseGoal, missed, target, dayDone, streak, weightNow, calGoal, calChange};
+})();
+if (typeof module !== 'undefined') module.exports = R;
