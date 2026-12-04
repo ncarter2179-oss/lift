@@ -137,18 +137,19 @@ const R = (() => {
     for (const d of Object.keys(S.log).filter(d => dayDone(S, d, today)).sort()) last = d;
     return {n: n.n, best: n.best, last, mon, done: P.days.map((_, i) => dayDone(S, addDays(mon, i), today) ? 1 : 0).join(''), titles: P.days.map(d => d.title)};
   }
-  // Lines like "Chicken bowl | 650 | 45" from Claude.
+  // Lines like "Chicken bowl | 650 | 45" from Claude -> {items, bad}. bad = lines that looked like food but could not be read.
   function parseFood(text) {
-    const out = [];
-    for (const l of String(text).split('\n')) {
+    const items = []; let bad = 0;
+    for (const l of String(text).split(/\r?\n/)) {
       const c = l.split('|').map(x => x.replace(/[*_`]/g, '').trim()).filter(x => x);
-      if (c.length < 3) continue;
-      const num = t => /^[~≈]?\s*[\d,]+(\.\d+)?\s*(k?cal|calories|g|grams)?$/i.test(t) ? Math.round(parseFloat(t.replace(/[^\d.]/g, ''))) : null;
-      const cal = num(c[1]), pr = num(c[2]), name = c[0].replace(/^([-•]\s+|\d+[.)]\s+)/, '').slice(0, 60);
-      if (cal == null || pr == null || !name || cal > 5000 || pr > 400) continue;
-      out.push({n: name, cal, p: pr});
+      if (c.length < 3 || /^[-: ]+$/.test(c[0]) || /^(sub)?totals?\b/i.test(c[0]) || /^(calories|cal|kcal)\b/i.test(c[1])) continue; // table lines, totals, headings
+      const num = t => { const m = /^[~≈]?\s*([\d,]+(?:\.\d+)?)(?:\s*(?:-|–|to)\s*([\d,]+(?:\.\d+)?))?\s*(?:k?cals?|calories|g|grams)?$/i.exec(t); if (!m) return null;
+        const a = +m[1].replace(/,/g, ''), b = m[2] ? +m[2].replace(/,/g, '') : a; return Math.round((a + b) / 2); };
+      const cal = num(c[1]), p = num(c[2]), n = c[0].replace(/^([-•]\s+|\d+[.)]\s+)/, '').slice(0, 60);
+      if (cal == null || p == null || !n || cal > 5000 || p > 400 || items.length >= 20) { bad++; continue; }
+      items.push({n, cal, p});
     }
-    return out;
+    return {items, bad};
   }
 
   return {parseOFF, menuWords, menuUrl, menuRows, widgetData, parseFood, iso, addDays, dayIdx, weekStart, daysBetween, abWeek, exOn, done, grows, usesW, baseGoal, missed, target, dayDone, streak, weightNow, calGoal, calChange};
