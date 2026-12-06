@@ -37,6 +37,7 @@ const PLAN = {
     ]},
     {day: 'Wed', title: 'Aerobic base run', ex: [
       x('run', 'Continuous zone 2 base run', 1, 90, {unit: 'min', cue: 'Conversational pace', prog: 'speed', step: 0.1}),
+      x('balldrop', 'Tennis ball reaction drops (after the run)', 2, 10, {per: 'hand', prog: 'none', cue: 'Hold it at shoulder height, let go, snatch it before it hits the floor. Harder: start with your hand lower'}),
     ]},
     {day: 'Thu', title: 'Lower body hypertrophy & unilateral', ex: [
       x('clean', 'Power cleans', 5, 3),
@@ -79,6 +80,7 @@ const PLAN = {
       x('gmsuper', 'Bodyweight good mornings & superman holds', 2, 12, {...none, cue: 'Slow tempo: 3 sec down, 3 sec up, then a 30s superman hold'}),
       x('cossack', 'Cossack squats & adductor mobility', 2, 8, {...none, per: 'side'}),
       x('tib', 'Tibialis raises & ankle mobility', 2, 15, none),
+      x('wallball', 'Tennis ball wall catches', 2, 60, {unit: 'sec', prog: 'none', cue: 'Throw and catch, alternating hands. Harder: one hand only, or stand on one leg'}),
       x('balance', 'Single-leg balance, eyes-closed holds', 2, 45, {...none, unit: 'sec', per: 'leg'}),
     ]},
   ],
