@@ -130,6 +130,36 @@ const R = (() => {
       .filter(r => r.cal != null && r.cal <= 5000 && !seen.has(r.n + r.cal) && seen.add(r.n + r.cal)).sort((a, b) => away(a) - away(b) || a.n.length - b.n.length).slice(0, 30);
   }
 
+  // ----- Google Gemini (free tier), for meal photos and food questions -----
+  const GEM_SCHEMA = {type: 'object', properties: {items: {type: 'array', items: {type: 'object', properties: {name: {type: 'string'}, portion: {type: 'string'}, calories: {type: 'number'}, protein: {type: 'number'}}, required: ['name', 'portion', 'calories', 'protein']}}, note: {type: 'string'}}, required: ['items']};
+  const GEM_RULES = 'You estimate calories and protein (grams) for a personal food log. The person\'s description is more reliable than the photo: use it for portions, cooking method and the restaurant. If you see a nutrition facts label, read its numbers per serving and multiply by the servings described. List each food separately with its portion. No totals. Give one best estimate, never a range. If there is no food, return no items and say why in note.';
+  function gemBody(desc, b64) {
+    const parts = [{text: GEM_RULES + '\nDescription: ' + (String(desc || '').slice(0, 500) || 'none')}];
+    if (b64) parts.push({inline_data: {mime_type: 'image/jpeg', data: b64}});
+    return {contents: [{role: 'user', parts}], generationConfig: {responseMimeType: 'application/json', responseJsonSchema: GEM_SCHEMA}};
+  }
+  // Google's answer -> {items: [{n, cal, p, size}], note} or {err, code, reason}
+  function parseGem(j) {
+    if (!j || typeof j !== 'object') return {err: 'No answer came back. Try again.'};
+    if (j.error) return {err: String(j.error.message || 'Google said no.'), code: j.error.code, reason: (j.error.details || []).map(d => d.reason).find(Boolean) || j.error.status};
+    if (j.promptFeedback && j.promptFeedback.blockReason) return {err: 'Google would not read this one.'};
+    const c = (j.candidates || [])[0];
+    const text = ((c && c.content && c.content.parts) || []).filter(p => !p.thought && typeof p.text === 'string').map(p => p.text).join('').trim();
+    if (!text) return {err: c && c.finishReason === 'SAFETY' ? 'Google would not read this one.' : 'No answer came back. Try again.'};
+    let o;
+    try { o = JSON.parse(text.replace(/^```(?:json)?\s*/, '').replace(/\s*```$/, '')); } catch (e) { return {err: 'The answer could not be read. Try again.'}; }
+    const items = (o && Array.isArray(o.items) ? o.items : []).slice(0, 20)
+      .map(x => ({n: String((x && x.name) || 'Food').slice(0, 60), size: String((x && x.portion) || '').slice(0, 40), cal: Math.round(+x.calories), p: Math.round(+x.protein)}))
+      .filter(x => isFinite(x.cal) && isFinite(x.p) && x.cal >= 0 && x.cal <= 5000 && x.p >= 0 && x.p <= 400);
+    return {items, note: String((o && o.note) || '').slice(0, 200)};
+  }
+  // Newest plain Flash model the key can use.
+  function pickModel(j) {
+    const names = ((j && j.models) || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent')).map(m => String(m.name).replace(/^models\//, ''));
+    const ver = names.map(n => [n, /^gemini-(\d+(?:\.\d+)?)-flash$/.exec(n)]).filter(x => x[1]).sort((a, b) => +b[1][1] - +a[1][1]);
+    return ver.length ? ver[0][0] : names.includes('gemini-flash-latest') ? 'gemini-flash-latest' : null;
+  }
+
   // What the home-screen widget needs: the streak, the last finished day and this week's dots.
   function widgetData(P, S, today) {
     const n = streak(S, today), mon = weekStart(today);
@@ -152,6 +182,6 @@ const R = (() => {
     return {items, bad};
   }
 
-  return {parseOFF, menuWords, menuUrl, menuRows, widgetData, parseFood, iso, addDays, dayIdx, weekStart, daysBetween, abWeek, exOn, done, grows, usesW, baseGoal, missed, target, dayDone, streak, weightNow, calGoal, calChange};
+  return {gemBody, parseGem, pickModel, parseOFF, menuWords, menuUrl, menuRows, widgetData, parseFood, iso, addDays, dayIdx, weekStart, daysBetween, abWeek, exOn, done, grows, usesW, baseGoal, missed, target, dayDone, streak, weightNow, calGoal, calChange};
 })();
 if (typeof module !== 'undefined') module.exports = R;

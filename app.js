@@ -122,6 +122,47 @@ function viewFood() {
       ${f('ft', 'Height (ft)')}${f('inch', 'Height (in)')}${S.body.length ? '' : f('lb', `Weight (${PLAN.unit})`)}${f('lo', `Stay above (${PLAN.unit})`)}${f('hi', `Stay below (${PLAN.unit})`)}</div></div>`;
 }
 
+// ----- Gemini: the photo is read inside Lift. The key stays in this phone's storage, never in backups or anywhere else. -----
+const GKEY = 'lift.gkey', GAPI = 'https://generativelanguage.googleapis.com/v1beta/models';
+const gem = () => { try { const g = JSON.parse(localStorage.getItem(GKEY)); return g && g.key && g.model ? g : null; } catch { return null; } };
+async function gemSetup(key) {
+  key = String(key || '').trim();
+  if (!/^[\w-]{20,200}$/.test(key)) return toast('That does not look like a key. Copy it again from Google AI Studio.');
+  toast('Checking the key...');
+  try {
+    const r = await fetch(GAPI + '?pageSize=200', {headers: {'x-goog-api-key': key}, signal: AbortSignal.timeout(15000)});
+    const j = await r.json();
+    if (!r.ok) return toast(r.status === 400 || r.status === 403 ? 'Google says that key does not work. Copy it again.' : 'Google said: ' + (j.error?.message || r.status));
+    const model = R.pickModel(j);
+    if (!model) return toast('That key has no free photo model. Make a new key in Google AI Studio.');
+    localStorage.setItem(GKEY, JSON.stringify({key, model}));
+    toast('Photo AI is on.'); render();
+  } catch { toast('Could not reach Google. Check your signal.'); }
+}
+async function askGem(desc, b64, again) {
+  const g = gem();
+  if (!g) { toast('Set up Photo AI first (free). It is in Progress.'); tab = 'prog'; render(); $('#ai')?.scrollIntoView(); return null; }
+  let j, r;
+  try {
+    r = await fetch(`${GAPI}/${g.model}:generateContent`, {method: 'POST', headers: {'content-type': 'application/json', 'x-goog-api-key': g.key}, body: JSON.stringify(R.gemBody(desc, b64)), signal: AbortSignal.timeout(60000)});
+    j = await r.json();
+  } catch { toast('Could not reach Google. Check your signal, or type it in.'); return null; }
+  const out = R.parseGem(j);
+  if (!out.err) return out;
+  if (r.status === 404 && !again) { // the model was retired: pick the newest again, once
+    try { const m = R.pickModel(await (await fetch(GAPI + '?pageSize=200', {headers: {'x-goog-api-key': g.key}})).json()); if (m && m !== g.model) { localStorage.setItem(GKEY, JSON.stringify({...g, model: m})); return askGem(desc, b64, true); } } catch {}
+  }
+  toast(r.status === 429 ? 'The free limit is used up for now. Try again later, or type it in.' : out.reason === 'API_KEY_INVALID' || r.status === 403 ? 'Your Gemini key stopped working. Check it in Progress.' : out.err);
+  return null;
+}
+function jpeg64(b, max) {
+  const k = Math.min(1, max / Math.max(b.width, b.height)), c = document.createElement('canvas');
+  c.width = Math.round(b.width * k); c.height = Math.round(b.height * k);
+  c.getContext('2d').drawImage(b, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.85).split(',')[1];
+}
+const fromGem = (out, what) => { if (!out.items.length) return toast(out.note || 'No food found. Try a closer photo, or add a description.'); $('#toast').classList.remove('show'); choose(out.items, `Gemini's estimate from your ${what}. Check the numbers.` + (out.note ? ' ' + out.note : '')); };
+
 // ----- photo, look up, check and add -----
 let picks = null, found = null, rq = '', asked = 0, shot = null, sub = '';
 const ASK = 'Estimate the calories and protein for this food for my food log. Trust my description over the photo, and use the restaurant if I name one. If it is a nutrition label, read it. Reply with only one line per food, no total line and no ranges, exactly like this: name | calories | protein in grams';
@@ -197,7 +238,12 @@ async function processShot() {
   if (!shot?.ready) return;
   if (shot.bad) return toast('That photo could not be opened. Take another.');
   if (shot.code) { const me = shot, ok = await lookup(shot.code); if (shot === me) { if (ok) dropShot(); else shot.code = null; render(); } return; }
-  return toClaude({files: [photoFor(shot)]}, shot.desc);
+  if (!gem()) { tab = 'prog'; render(); $('#ai')?.scrollIntoView(); return toast('Set up Photo AI first. It is free and takes a minute.'); }
+  const me = shot; me.busy = true; render();
+  const out = await askGem(me.desc, jpeg64(me.bitmap, 1536));
+  me.busy = false;
+  if (shot !== me) return;
+  if (out) { fromGem(out, 'photo'); if (out.items.length) { dropShot(); render(); } } else render();
 }
 function useAnswer(text) {
   const {items, bad} = R.parseFood(text);
@@ -208,9 +254,9 @@ function useAnswer(text) {
 
 function photoCard() {
   return `<div class="card" style="margin-top:14px"><img class="shot" src="${shot.url}" alt="Your photo">
-    <div class="sub" style="margin:8px 0">${!shot.ready ? 'Looking for a barcode...' : shot.code ? `Barcode found: ${shot.code}` : 'Add a quick description. Send to Claude opens your Claude app (your plan, no extra cost); copy its answer and come back.'}</div>
+    <div class="sub" style="margin:8px 0">${!shot.ready ? 'Looking for a barcode...' : shot.code ? `Barcode found: ${shot.code}` : shot.busy ? 'Gemini is reading your photo...' : 'Add a quick description, then tap Process. Gemini reads it right here, free.'}</div>
     <textarea data-desc="1" rows="2" placeholder="Quick description, like 6 oz chicken, 1 cup rice, no oil" aria-label="Description">${esc(shot.desc)}</textarea>
-    <button class="btn" style="margin-top:8px" data-act="process" ${shot.ready ? '' : 'disabled'}>${!shot.ready ? 'Reading...' : shot.code ? 'Look it up' : 'Send to Claude'}</button>
+    <button class="btn" style="margin-top:8px" data-act="process" ${shot.ready && !shot.busy ? '' : 'disabled'}>${!shot.ready ? 'Reading...' : shot.busy ? 'Working...' : shot.code ? 'Look it up' : gem() ? 'Process' : 'Set up Photo AI'}</button>
     <div class="row" style="margin-top:6px"><button class="link" data-act="shotx">Cancel</button>${shot.ready && shot.code ? '<button class="link" data-act="nocode">Ask Claude instead</button>' : ''}</div></div>`;
 }
 function waitCard() {
@@ -236,8 +282,8 @@ function viewLook() {
   const list = Array.isArray(found) ? found.map((x, i) => `<button class="res" data-act="mpick" data-i="${i}"><span>${esc(x.n)}</span><span class="sub">${x.cal} cal${x.p == null ? '' : ` · ${x.p} g`}</span></button>`).join('') : found ? `<div class="sub" style="margin-top:10px">${esc(found)}</div>` : '';
   return `<header><div><button class="link" style="padding:0;color:var(--accent)" data-act="lookx">Back to Food</button><h1>Look up food</h1></div></header>
     <div class="card"><input id="rq" value="${esc(rq)}" placeholder="Like chipotle chicken" aria-label="Food or restaurant" enterkeyhint="search">
-      <div class="grid2" style="margin-top:8px"><button class="btn" data-act="find">Search</button><button class="btn ghost" data-act="askmenu">Ask Claude</button></div>
-      <div class="sub" style="margin-top:8px">Search: 96 big US chains, numbers from 2018. Ask Claude: any food or restaurant, today's numbers.</div>${list}</div>
+      <div class="grid2" style="margin-top:8px"><button class="btn" data-act="find">Search</button><button class="btn ghost" data-act="askmenu">Ask AI</button></div>
+      <div class="sub" style="margin-top:8px">Search: 96 big US chains, numbers from 2018. Ask AI: any food or restaurant, Gemini's estimate (free).</div>${list}</div>
     <h2>Type it in</h2><div class="card"><input id="fn" placeholder="What did you eat?" aria-label="Food">
       <div class="grid2" style="margin-top:8px"><input id="fc" type="number" inputmode="numeric" placeholder="Calories" aria-label="Calories"><input id="fp" type="number" inputmode="numeric" placeholder="Protein (g)" aria-label="Protein"></div>
       <button class="btn" style="margin-top:10px" data-act="addfood">Add</button></div>
@@ -300,6 +346,9 @@ function viewProg() {
     <div class="card"><div class="sub">Streak</div><div class="big">${st.n} <span style="font-size:22px">day${st.n === 1 ? '' : 's'}</span></div><div class="sub" style="margin:8px 0 12px">Best: ${st.best}</div>${dots(today())}</div>
     <h2>Weight log (next target on the right)</h2>${logs || '<p class="sub">Log a workout and it shows here.</p>'}
     ${begin ? `<h2>Starting weights</h2><details class="card"><summary class="row"><span class="name">Enter what you lift now</span><span class="sub">tap to open</span></summary><div class="sub" style="margin:6px 0">Once you log an exercise, it leaves this list.</div>${begin}</details>` : ''}
+    <h2>Photo AI (free)</h2><div class="card" id="ai">${gem() ? `<div class="row"><span>On. Google Gemini (${esc(gem().model)})</span><button class="chip" data-act="gemoff">Remove key</button></div>` : `<div class="sub">Reads meal photos inside Lift. 1. Open <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" style="color:var(--accent)">Google AI Studio</a> and sign in with Google. 2. Tap Create API key and copy it. 3. Paste it here and tap Save.</div>
+      <div class="row" style="margin-top:10px"><input id="gk" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste your key" aria-label="Gemini key"><button class="chip" data-act="gemsave">Save</button></div>`}
+      <div class="sub" style="margin-top:8px">Free, with a daily limit. Google may use these photos and descriptions to improve its products. The key stays on this phone and is never in your backup.</div></div>
     <h2>Widget</h2><div class="card"><div class="sub">Needs the free Scriptable app. 1. Tap Copy script. 2. In Scriptable: + at the top right, paste, name it Lift Streak, Done. 3. On your home screen: hold, Edit, Add Widget, Scriptable, small. Hold the widget, Edit Widget, choose Lift Streak. After that it updates itself.</div>
       <div class="row" style="margin-top:10px"><button class="chip" data-act="copyw">Copy script</button>${S.widget ? '<button class="chip" data-act="woff">Turn off</button>' : ''}</div>
       <div class="sub" style="margin-top:8px">${S.widget ? (S.sent ? 'On. Last sent ' + new Date(S.sent.t).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'}) + '.' : 'On. Nothing sent yet.') : 'Off.'} It sends only your streak, the days you trained and workout names, through ntfy.sh.</div></div>
@@ -333,6 +382,8 @@ document.addEventListener('click', ev => {
   if (a === 'look') { sub = 'look'; found = null; scrollTo(0, 0); return render(); }
   if (a === 'lookx') { sub = ''; scrollTo(0, 0); return render(); }
   if (a === 'process') { processShot(); return; }
+  if (a === 'gemsave') { gemSetup($('#gk').value); return; }
+  if (a === 'gemoff') { localStorage.removeItem(GKEY); toast('Key removed from this phone.'); }
   if (a === 'shotx') { dropShot(); return render(); }
   if (a === 'nocode') { shot.code = null; return render(); }
   if (a === 'scan' || a === 'photo') { openScan(); return; }
@@ -340,7 +391,7 @@ document.addEventListener('click', ev => {
   if (a === 'scanclose') { closeScan(); return; }
   if (a === 'scantype') { const n = prompt('Type the numbers under the barcode.'); if (n) { closeScan(); lookup(n); } return; }
   if (a === 'find') { findMenu(); return; }
-  if (a === 'askmenu') { rq = ($('#rq').value || '').trim(); if (!rq) return toast('Type the food first.'); toClaude({text: question(rq + '. There is no photo. Look up current numbers if you can.')}, rq); return; }
+  if (a === 'askmenu') { rq = ($('#rq').value || '').trim(); if (!rq) return toast('Type the food first.'); b.disabled = true; b.textContent = 'Asking...'; askGem(rq + ' (no photo)').then(out => { if (out) fromGem(out, 'description'); else render(); }); return; }
   if (a === 'pastein') { (navigator.clipboard?.readText ? navigator.clipboard.readText() : Promise.reject()).then(useAnswer, () => { toast('Hold in the box below and tap Paste.'); $('#ans')?.focus(); }); return; }
   if (a === 'useans') { useAnswer($('#ans').value); return; }
   if (a === 'waitx') S.wait = null;
