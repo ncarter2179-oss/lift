@@ -111,8 +111,8 @@ function viewFood() {
       <div class="bar"><i style="width:${pct(cal, g.cal)}%"></i></div><div class="sub" style="margin-top:12px">Protein ${pro} / ${g.protein} g</div>
       <div class="bar"><i style="width:${pct(pro, g.protein)}%;background:var(--good)"></i></div><div class="sub" style="margin-top:10px">${why[g.mode]}</div></div>`
       : '<div class="banner">Fill in Your details at the bottom to get your daily goal.</div>'}
-    ${checkCard()}${waitCard()}${shot ? photoCard() : `<div class="grid2" style="margin:14px 0 6px"><label class="btn filebtn">Photo<input type="file" accept="image/*" capture="environment" data-file="1" aria-label="Take a photo of food or a barcode"></label>
-      <button class="btn ghost" data-act="look">Look up food</button></div><label class="link filebtn" style="display:inline-flex;font-size:14px;color:var(--dim)">Choose a photo I already took<input type="file" accept="image/*" data-file="1" aria-label="Choose a photo"></label>`}
+    ${checkCard()}${waitCard()}${shot ? photoCard() : `<div class="grid2" style="margin:14px 0 6px"><button class="btn" data-act="photo">Photo</button>
+      <button class="btn ghost" data-act="look">Look up food</button></div><label class="link filebtn" style="display:inline-flex;font-size:14px;color:var(--dim)">Upload a photo<input type="file" accept="image/*" data-file="1" aria-label="Upload a photo"></label>`}
     ${S.meals.length ? `<h2>Quick add</h2><div class="meals">${S.meals.map((x, i) => `<button class="chip" data-act="meal" data-i="${i}">${esc(x.n)} · ${x.cal}</button>`).join('')}</div>` : ''}
     <h2>Today</h2>${list.length ? list.map((x, i) => `<div class="card row"><div><div class="name">${esc(x.n)}</div><div class="target">${x.cal} cal · ${x.p} g protein</div></div>
       <div style="white-space:nowrap"><button class="link" data-act="star" data-i="${i}">Save</button><button class="link" data-act="delfood" data-i="${i}">Remove</button></div></div>`).join('') : '<p class="sub">Nothing yet today.</p>'}
@@ -208,9 +208,9 @@ function useAnswer(text) {
 
 function photoCard() {
   return `<div class="card" style="margin-top:14px"><img class="shot" src="${shot.url}" alt="Your photo">
-    <div class="sub" style="margin:8px 0">${!shot.ready ? 'Looking for a barcode...' : shot.code ? `Barcode found: ${shot.code}` : 'Add a quick description, then tap Process.'}</div>
+    <div class="sub" style="margin:8px 0">${!shot.ready ? 'Looking for a barcode...' : shot.code ? `Barcode found: ${shot.code}` : 'Add a quick description. Send to Claude opens your Claude app (your plan, no extra cost); copy its answer and come back.'}</div>
     <textarea data-desc="1" rows="2" placeholder="Quick description, like 6 oz chicken, 1 cup rice, no oil" aria-label="Description">${esc(shot.desc)}</textarea>
-    <button class="btn" style="margin-top:8px" data-act="process" ${shot.ready ? '' : 'disabled'}>Process</button>
+    <button class="btn" style="margin-top:8px" data-act="process" ${shot.ready ? '' : 'disabled'}>${!shot.ready ? 'Reading...' : shot.code ? 'Look it up' : 'Send to Claude'}</button>
     <div class="row" style="margin-top:6px"><button class="link" data-act="shotx">Cancel</button>${shot.ready && shot.code ? '<button class="link" data-act="nocode">Ask Claude instead</button>' : ''}</div></div>`;
 }
 function waitCard() {
@@ -241,12 +241,12 @@ function viewLook() {
     <h2>Type it in</h2><div class="card"><input id="fn" placeholder="What did you eat?" aria-label="Food">
       <div class="grid2" style="margin-top:8px"><input id="fc" type="number" inputmode="numeric" placeholder="Calories" aria-label="Calories"><input id="fp" type="number" inputmode="numeric" placeholder="Protein (g)" aria-label="Protein"></div>
       <button class="btn" style="margin-top:10px" data-act="addfood">Add</button></div>
-    <h2>Barcode</h2><div class="card grid2"><button class="btn ghost" data-act="scan">Live scan</button><button class="btn ghost" data-act="scantype">Type the number</button></div>`;
+    <h2>Barcode</h2><div class="card grid2"><button class="btn ghost" data-act="scan">Scan</button><button class="btn ghost" data-act="scantype">Type the number</button></div>`;
 }
 
 let cam = null, lastCode = '';
 async function openScan() {
-  $('#toast').classList.remove('show'); $('#scan').hidden = false; $('#scanmsg').textContent = 'Point at the barcode. Hold about a hand away.'; lastCode = '';
+  $('#toast').classList.remove('show'); $('#scan').hidden = false; $('#scanmsg').textContent = 'Barcode: hold it in the box and it reads by itself. Meal: tap the white button.'; lastCode = '';
   const me = cam = {on: true};
   try {
     const st = await navigator.mediaDevices.getUserMedia({audio: false, video: {facingMode: {ideal: 'environment'}, width: {ideal: 1920}, height: {ideal: 1080}}});
@@ -254,7 +254,7 @@ async function openScan() {
     me.stream = st;
     const v = $('#cam'); v.srcObject = st; await v.play();
     scanLoop(me);
-  } catch { if (me.on) $('#scanmsg').textContent = 'The camera is not available. Take a photo of the barcode or type the number.'; }
+  } catch { if (me.on) $('#scanmsg').textContent = 'Lift needs your OK to use the camera. Allow it when asked, or tap Upload.'; }
 }
 function closeScan() { if (cam) { cam.on = false; cam.stream?.getTracks().forEach(t => t.stop()); cam = null; } $('#cam').srcObject = null; $('#scan').hidden = true; }
 function pixels(src, w, h, crop) {
@@ -274,13 +274,13 @@ function scanLoop(me) {
   }
   setTimeout(() => scanLoop(me), 120);
 }
-async function photoScan(file) {
-  try {
-    const b = await createImageBitmap(file);
-    const code = SCAN.readImage(pixels(b, b.width, b.height, 1), 60) || SCAN.readImage(pixels(b, b.width, b.height, 0.35), 60);
-    if (!code) { $('#scanmsg').textContent = 'No barcode found in that photo. Get closer, or type the number.'; return; }
-    closeScan(); lookup(code);
-  } catch { $('#scanmsg').textContent = 'Could not read that photo.'; }
+// The white button takes the photo inside Lift, from the live camera.
+function snap() {
+  const v = $('#cam');
+  if (!cam?.stream || !v.videoWidth) return toast('The camera is not ready. Upload a photo instead.');
+  const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight;
+  c.getContext('2d').drawImage(v, 0, 0);
+  c.toBlob(b => { closeScan(); if (b) onPhoto(new File([b], 'photo.jpg', {type: 'image/jpeg'})); else toast('Could not take the photo. Try again.'); }, 'image/jpeg', 0.9);
 }
 document.addEventListener('visibilitychange', () => { if (document.hidden && cam?.stream) closeScan(); });
 document.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.target.id === 'rq') { ev.preventDefault(); ev.target.blur(); findMenu(); } });
@@ -335,7 +335,8 @@ document.addEventListener('click', ev => {
   if (a === 'process') { processShot(); return; }
   if (a === 'shotx') { dropShot(); return render(); }
   if (a === 'nocode') { shot.code = null; return render(); }
-  if (a === 'scan') { openScan(); return; }
+  if (a === 'scan' || a === 'photo') { openScan(); return; }
+  if (a === 'snap') { snap(); return; }
   if (a === 'scanclose') { closeScan(); return; }
   if (a === 'scantype') { const n = prompt('Type the numbers under the barcode.'); if (n) { closeScan(); lookup(n); } return; }
   if (a === 'find') { findMenu(); return; }
@@ -378,8 +379,7 @@ document.addEventListener('click', ev => {
 document.addEventListener('change', ev => {
   const t = ev.target, k = t.dataset.in, e = byId(t.dataset.id);
   if (t.dataset.me) { S.me[t.dataset.me] = t.tagName === 'SELECT' ? t.value : t.value === '' ? null : +t.value; save(); return render(); }
-  if (t.id === 'scanfile') { if (t.files[0]) photoScan(t.files[0]); t.value = ''; return; }
-  if (t.dataset.file) { const f = t.files[0]; if (f) onPhoto(f); return; }
+  if (t.dataset.file) { const f = t.files[0]; t.value = ''; closeScan(); if (f) { tab = 'food'; sub = ''; onPhoto(f); } return; }
   if (t.dataset.p && picks) { const k2 = t.dataset.p, v2 = t.value === '' ? null : +t.value, x2 = picks.items[+t.dataset.i];
     if (k2 === 'n') x2.n = t.value;
     else if (k2 === 'qty') { x2.qty = v2 > 0 ? v2 : 1; for (const c of ['cal', 'p']) $(`[data-p=${c}][data-i="${t.dataset.i}"]`).value = x2[c] == null ? '' : Math.round(x2[c] * x2.qty); }
