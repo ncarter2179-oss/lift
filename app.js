@@ -125,29 +125,35 @@ function viewFood() {
 // ----- Gemini: the photo is read inside Lift. The key stays in this phone's storage, never in backups or anywhere else. -----
 const GKEY = 'lift.gkey', GAPI = 'https://generativelanguage.googleapis.com/v1beta/models';
 const gem = () => { try { const g = JSON.parse(localStorage.getItem(GKEY)); return g && g.key && g.model ? g : null; } catch { return null; } };
+let gemErr = '';
+// One small test question picks the way in: the older generateContent, or the newer Interactions API (new "AQ." keys).
+async function gemCall(g, desc, b64) {
+  const h = {'content-type': 'application/json', 'x-goog-api-key': g.key}, signal = AbortSignal.timeout(60000);
+  const r = g.api === 'ix'
+    ? await fetch(GAPI.replace('/models', '/interactions'), {method: 'POST', headers: h, body: JSON.stringify(R.ixBody(g.model, desc, b64)), signal})
+    : await fetch(`${GAPI}/${g.model}:generateContent`, {method: 'POST', headers: h, body: JSON.stringify(R.gemBody(desc, b64)), signal});
+  return {r, out: R.parseGem(await r.json().catch(() => null))};
+}
 async function gemSetup(key) {
-  key = String(key || '').trim();
-  if (!/^[\w-]{20,200}$/.test(key)) return toast('That does not look like a key. Copy it again from Google AI Studio.');
-  toast('Checking the key...');
-  try {
-    const r = await fetch(GAPI + '?pageSize=200', {headers: {'x-goog-api-key': key}, signal: AbortSignal.timeout(15000)});
-    const j = await r.json();
-    if (!r.ok) return toast(r.status === 400 || r.status === 403 ? 'Google says that key does not work. Copy it again.' : 'Google said: ' + (j.error?.message || r.status));
-    const model = R.pickModel(j);
-    if (!model) return toast('That key has no free photo model. Make a new key in Google AI Studio.');
-    localStorage.setItem(GKEY, JSON.stringify({key, model}));
-    toast('Photo AI is on.'); render();
-  } catch { toast('Could not reach Google. Check your signal.'); }
+  key = String(key || '').replace(/\s+/g, '');
+  if (!/^[!-~]{20,300}$/.test(key)) return toast('That does not look like a key. Copy it again from Google AI Studio.');
+  gemErr = ''; toast('Checking the key...');
+  let model = 'gemini-flash-latest', why = '';
+  try { const r = await fetch(GAPI + '?pageSize=200', {headers: {'x-goog-api-key': key}, signal: AbortSignal.timeout(15000)}); if (r.ok) model = R.pickModel(await r.json()) || model; } catch {}
+  for (const api of ['gc', 'ix']) {
+    try {
+      const {r, out} = await gemCall({key, model, api}, 'one banana');
+      if (r.ok && !out.err) { localStorage.setItem(GKEY, JSON.stringify({key, model, api})); toast('Photo AI is on.'); return render(); }
+      why = out.err + (out.reason ? ` (${out.reason})` : '') + ` [${r.status}]`;
+    } catch { why = 'Could not reach Google. Check your signal.'; }
+  }
+  gemErr = 'Google said: ' + why; toast('Google did not accept the key. The reason is under the box.'); render();
 }
 async function askGem(desc, b64, again) {
   const g = gem();
   if (!g) { toast('Set up Photo AI first (free). It is in Progress.'); tab = 'prog'; render(); $('#ai')?.scrollIntoView(); return null; }
-  let j, r;
-  try {
-    r = await fetch(`${GAPI}/${g.model}:generateContent`, {method: 'POST', headers: {'content-type': 'application/json', 'x-goog-api-key': g.key}, body: JSON.stringify(R.gemBody(desc, b64)), signal: AbortSignal.timeout(60000)});
-    j = await r.json();
-  } catch { toast('Could not reach Google. Check your signal, or type it in.'); return null; }
-  const out = R.parseGem(j);
+  let r, out;
+  try { ({r, out} = await gemCall(g, desc, b64)); } catch { toast('Could not reach Google. Check your signal, or type it in.'); return null; }
   if (!out.err) return out;
   if (r.status === 404 && !again) { // the model was retired: pick the newest again, once
     try { const m = R.pickModel(await (await fetch(GAPI + '?pageSize=200', {headers: {'x-goog-api-key': g.key}})).json()); if (m && m !== g.model) { localStorage.setItem(GKEY, JSON.stringify({...g, model: m})); return askGem(desc, b64, true); } } catch {}
@@ -346,8 +352,8 @@ function viewProg() {
     <div class="card"><div class="sub">Streak</div><div class="big">${st.n} <span style="font-size:22px">day${st.n === 1 ? '' : 's'}</span></div><div class="sub" style="margin:8px 0 12px">Best: ${st.best}</div>${dots(today())}</div>
     <h2>Weight log (next target on the right)</h2>${logs || '<p class="sub">Log a workout and it shows here.</p>'}
     ${begin ? `<h2>Starting weights</h2><details class="card"><summary class="row"><span class="name">Enter what you lift now</span><span class="sub">tap to open</span></summary><div class="sub" style="margin:6px 0">Once you log an exercise, it leaves this list.</div>${begin}</details>` : ''}
-    <h2>Photo AI (free)</h2><div class="card" id="ai">${gem() ? `<div class="row"><span>On. Google Gemini (${esc(gem().model)})</span><button class="chip" data-act="gemoff">Remove key</button></div>` : `<div class="sub">Reads meal photos inside Lift. 1. Open <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" style="color:var(--accent)">Google AI Studio</a> and sign in with Google. 2. Tap Create API key and copy it. 3. Paste it here and tap Save.</div>
-      <div class="row" style="margin-top:10px"><input id="gk" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste your key" aria-label="Gemini key"><button class="chip" data-act="gemsave">Save</button></div>`}
+    <h2>Photo AI (free)</h2><div class="card" id="ai">${gem() ? `<div class="row"><span>On. Google Gemini (${esc(gem().model)}${gem().api === 'ix' ? ', new way' : ''})</span><button class="chip" data-act="gemoff">Remove key</button></div>` : `<div class="sub">Reads meal photos inside Lift. 1. Open <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" style="color:var(--accent)">Google AI Studio</a> and sign in with Google. 2. Tap Create API key and copy it. 3. Paste it here and tap Save.</div>
+      <div class="row" style="margin-top:10px"><input id="gk" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste your key" aria-label="Gemini key"><button class="chip" data-act="gemsave">Save</button></div>${gemErr ? `<div class="down" style="font-size:14px;margin-top:8px">${esc(gemErr)}</div>` : ''}`}
       <div class="sub" style="margin-top:8px">Free, with a daily limit. Google may use these photos and descriptions to improve its products. The key stays on this phone and is never in your backup.</div></div>
     <h2>Widget</h2><div class="card"><div class="sub">Needs the free Scriptable app. 1. Tap Copy script. 2. In Scriptable: + at the top right, paste, name it Lift Streak, Done. 3. On your home screen: hold, Edit, Add Widget, Scriptable, small. Hold the widget, Edit Widget, choose Lift Streak. After that it updates itself.</div>
       <div class="row" style="margin-top:10px"><button class="chip" data-act="copyw">Copy script</button>${S.widget ? '<button class="chip" data-act="woff">Turn off</button>' : ''}</div>

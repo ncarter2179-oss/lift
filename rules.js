@@ -138,13 +138,22 @@ const R = (() => {
     if (b64) parts.push({inline_data: {mime_type: 'image/jpeg', data: b64}});
     return {contents: [{role: 'user', parts}], generationConfig: {responseMimeType: 'application/json', responseJsonSchema: GEM_SCHEMA}};
   }
-  // Google's answer -> {items: [{n, cal, p, size}], note} or {err, code, reason}
+  // The same question for Google's newer Interactions API (used when the older one refuses the key).
+  function ixBody(model, desc, b64) {
+    const input = [{type: 'text', text: GEM_RULES + '\nDescription: ' + (String(desc || '').slice(0, 500) || 'none')}];
+    if (b64) input.push({type: 'image', data: b64, mime_type: 'image/jpeg'});
+    return {model, input, response_format: {type: 'text', mime_type: 'application/json', schema: GEM_SCHEMA}};
+  }
+  // Google's answer (either API) -> {items: [{n, cal, p, size}], note} or {err, code, reason}
   function parseGem(j) {
+    if (Array.isArray(j)) j = j[0]; // some errors come wrapped in a list
     if (!j || typeof j !== 'object') return {err: 'No answer came back. Try again.'};
     if (j.error) return {err: String(j.error.message || 'Google said no.'), code: j.error.code, reason: (j.error.details || []).map(d => d.reason).find(Boolean) || j.error.status};
     if (j.promptFeedback && j.promptFeedback.blockReason) return {err: 'Google would not read this one.'};
     const c = (j.candidates || [])[0];
-    const text = ((c && c.content && c.content.parts) || []).filter(p => !p.thought && typeof p.text === 'string').map(p => p.text).join('').trim();
+    const text = (Array.isArray(j.steps)
+      ? j.steps.filter(st => st && st.type === 'model_output').flatMap(st => st.content || []).filter(x => x && x.type === 'text' && typeof x.text === 'string').map(x => x.text)
+      : ((c && c.content && c.content.parts) || []).filter(p => !p.thought && typeof p.text === 'string').map(p => p.text)).join('').trim();
     if (!text) return {err: c && c.finishReason === 'SAFETY' ? 'Google would not read this one.' : 'No answer came back. Try again.'};
     let o;
     try { o = JSON.parse(text.replace(/^```(?:json)?\s*/, '').replace(/\s*```$/, '')); } catch (e) { return {err: 'The answer could not be read. Try again.'}; }
@@ -182,6 +191,6 @@ const R = (() => {
     return {items, bad};
   }
 
-  return {gemBody, parseGem, pickModel, parseOFF, menuWords, menuUrl, menuRows, widgetData, parseFood, iso, addDays, dayIdx, weekStart, daysBetween, abWeek, exOn, done, grows, usesW, baseGoal, missed, target, dayDone, streak, weightNow, calGoal, calChange};
+  return {gemBody, ixBody, parseGem, pickModel, parseOFF, menuWords, menuUrl, menuRows, widgetData, parseFood, iso, addDays, dayIdx, weekStart, daysBetween, abWeek, exOn, done, grows, usesW, baseGoal, missed, target, dayDone, streak, weightNow, calGoal, calChange};
 })();
 if (typeof module !== 'undefined') module.exports = R;
