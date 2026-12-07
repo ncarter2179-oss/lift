@@ -52,6 +52,7 @@ label input,label select{margin-top:4px}
 nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:rgba(11,11,15,.92);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
 nav button{flex:1;background:none;border:0;color:var(--dim);padding:10px 0 8px;font-size:11px;font-weight:600;display:flex;flex-direction:column;align-items:center;gap:3px}
 nav button.on{color:var(--accent)}
+nav button{position:relative}nav button.dot::after{content:'';position:absolute;top:8px;left:calc(50% + 10px);width:8px;height:8px;border-radius:50%;background:var(--accent)}
 nav svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .toast{position:fixed;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom) + 84px);background:#24242c;border-radius:14px;padding:14px;font-weight:600;opacity:0;transform:translateY(10px);transition:.25s;pointer-events:none;max-width:528px;margin:0 auto;white-space:pre-line}
 .toast.show{opacity:1;transform:none}

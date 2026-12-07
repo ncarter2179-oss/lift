@@ -75,7 +75,9 @@ const R = (() => {
     if (!m.age || !m.ft || !lb || !m.sex) return null;
     const bmr = 10 * lb * 0.4536 + 6.25 * (m.ft * 12 + (+m.inch || 0)) * 2.54 - 5 * m.age + (m.sex === 'f' ? -161 : 5); // Mifflin-St Jeor
     const md = mode(m, lb);
-    return {mode: md, cal: Math.round((bmr * 1.55 + {trim: -250, hold: 0, build: 250}[md] + S.calAdj) / 10) * 10, protein: Math.round(lb * 0.9 / 5) * 5};
+    const trim = m.pace === 'steady' ? -500 : -250; // about 1 lb or 1/2 lb a week
+    const cal = Math.max(bmr * 1.2, bmr * 1.55 + {trim, hold: 0, build: 250}[md] + S.calAdj); // never below resting needs, given the training
+    return {mode: md, cal: Math.round(cal / 10) * 10, protein: Math.round(lb * 0.9 / 5) * 5};
   }
   // At most every 2 weeks: this week's average weight against last week's. Returns the calorie change.
   function calChange(S, today) {
@@ -85,7 +87,7 @@ const R = (() => {
     const now = avg(addDays(today, -7), today), before = avg(addDays(today, -14), addDays(today, -7));
     if (now == null || before == null) return 0;
     const rate = now - before, md = mode(S.me, now);
-    if (md === 'trim') return rate > -0.25 ? -150 : rate < -1.5 ? 150 : 0;
+    if (md === 'trim') { const aim = S.me.pace === 'steady' ? -1 : -0.5; return rate > aim / 2 ? -150 : rate < aim * 2.5 ? 150 : 0; }
     if (md === 'build') return rate < 0.1 ? 150 : rate > 0.75 ? -150 : 0;
     return rate > 0.5 ? -100 : rate < -0.5 ? 100 : 0;
   }

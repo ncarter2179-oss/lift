@@ -119,7 +119,8 @@ function viewFood() {
     <h2>Body weight</h2><div class="card"><div class="row"><input id="bw" type="number" step="any" inputmode="decimal" placeholder="Today's weight (${PLAN.unit})" aria-label="Today's weight"><button class="btn" style="width:auto;padding:0 20px;height:44px" data-act="bw">Save</button></div>
       <div class="sub" style="margin-top:8px">${lastBw ? `Last: ${lastBw.lb} ${PLAN.unit}, ${fmt(lastBw.date)}. ` : ''}Weigh in a few times a week. Every 2 weeks your goal adjusts to your trend.${S.calAdj ? ` Adjusted ${S.calAdj > 0 ? '+' : ''}${S.calAdj} cal so far.` : ''}</div></div>
     <h2>Your details</h2><div class="card"><div class="grid2">${f('age', 'Age')}<label>Sex<select data-me="sex"><option value=""></option><option value="m" ${m.sex === 'm' ? 'selected' : ''}>Male</option><option value="f" ${m.sex === 'f' ? 'selected' : ''}>Female</option></select></label>
-      ${f('ft', 'Height (ft)')}${f('inch', 'Height (in)')}${S.body.length ? '' : f('lb', `Weight (${PLAN.unit})`)}${f('lo', `Stay above (${PLAN.unit})`)}${f('hi', `Stay below (${PLAN.unit})`)}</div></div>`;
+      ${f('ft', 'Height (ft)')}${f('inch', 'Height (in)')}${S.body.length ? '' : f('lb', `Weight (${PLAN.unit})`)}${f('lo', `Stay above (${PLAN.unit})`)}${f('hi', `Stay below (${PLAN.unit})`)}
+      <label>Trim speed<select data-me="pace"><option value="slow" ${m.pace !== 'steady' ? 'selected' : ''}>Slow, about 1/2 lb a week</option><option value="steady" ${m.pace === 'steady' ? 'selected' : ''}>Steady, about 1 lb a week</option></select></label></div></div>`;
 }
 
 // ----- Gemini: the photo is read inside Lift. The key stays in this phone's storage, never in backups or anywhere else. -----
@@ -157,13 +158,14 @@ async function askGem(desc, b64) {
   gemLast = '';
   if (!g) { toast('Set up Photo AI first (free). It is in Progress.'); tab = 'prog'; render(); $('#ai')?.scrollIntoView(); return null; }
   if (!g.models) { try { const r0 = await fetch(GAPI + '?pageSize=200', {headers: {'x-goog-api-key': g.key}, signal: AbortSignal.timeout(10000)}); if (r0.ok) g.models = R.modelLadder(await r0.json()); } catch {} }
-  const ladder = [...new Set([g.model, ...(g.models || []), 'gemini-flash-lite-latest'])].slice(0, 5), start = Date.now();
+  const ladder = [...new Set([g.model, ...(g.models || []), 'gemini-flash-lite-latest'])].slice(0, 5);
+  let tries = 0; // counted, not timed: time spent outside Lift should not use up the tries
   let last = null;
   for (const model of ladder) {
     for (const api of [g.api || 'gc', g.api === 'ix' ? 'gc' : 'ix']) {
       for (const think of [true, false]) {
-        if (Date.now() - start > 110000) break;
-        gemNote?.((model === ladder[0] ? 'Gemini is reading your photo...' : 'Google is busy. Trying a lighter model...') + ' Keep Lift open.');
+        if (++tries > 8) break;
+        gemNote?.((model === ladder[0] ? 'Gemini is reading your photo...' : 'Google is busy. Trying a lighter model...') + ' You can use the rest of Lift meanwhile. Do not switch apps.');
         let r, out;
         try { ({r, out} = await gemCall({...g, model, api}, desc, b64, think)); }
         catch (e) { // a dropped connection is tried again on the next model; only a phone with no signal stops here
@@ -191,15 +193,21 @@ function jpeg64(b, max) {
   c.getContext('2d').drawImage(b, 0, 0, c.width, c.height);
   return c.toDataURL('image/jpeg', 0.85).split(',')[1];
 }
-const fromGem = (out, what) => { if (!out.items.length) return toast(out.note || 'No food found. Try a closer photo, or add a description.'); $('#toast').classList.remove('show'); choose(out.items, `Gemini's estimate from your ${what}. Check the numbers.` + (out.note ? ' ' + out.note : '')); };
+const fromGem = (out, what, quiet) => { if (!out.items.length) return toast(out.note || 'No food found. Try a closer photo, or add a description.'); $('#toast').classList.remove('show'); choose(out.items, `Gemini's estimate from your ${what}. Check the numbers.` + (out.note ? ' ' + out.note : ''), quiet); };
 
 // ----- photo, look up, check and add -----
 let picks = null, found = null, rq = '', asked = 0, shot = null, sub = '';
 const ASK = 'Estimate the calories and protein for this food for my food log. Trust my description over the photo, and use the restaurant if I name one. If it is a nutrition label, read it. Reply with only one line per food, no total line and no ranges, exactly like this: name | calories | protein in grams';
 const question = d => ASK + (d ? '. My description: ' + d : '');
 // items: [{n, cal, p, size, warn, code}] where cal and p are for one
-function choose(items, src) { picks = {src, items: items.map(x => ({warn: [], qty: 1, size: '', ...x}))}; tab = 'food'; sub = ''; render(); $('#pick')?.scrollIntoView({block: 'start'}); }
-function dropShot() { if (shot?.url) URL.revokeObjectURL(shot.url); shot = null; }
+function choose(items, src, quiet) {
+  picks = {src, items: items.map(x => ({warn: [], qty: 1, size: '', ...x}))};
+  if (quiet) { render(); return toast('Your meal is ready. Check it in Food.'); } // you moved on: no jumping back
+  tab = 'food'; sub = ''; render(); $('#pick')?.scrollIntoView({block: 'start'});
+}
+// The photo being read is also kept in storage, so Lift can finish it if the iPhone closes Lift meanwhile.
+const PEND = 'lift.pending';
+function dropShot() { if (shot?.url?.startsWith('blob:')) URL.revokeObjectURL(shot.url); shot = null; localStorage.removeItem(PEND); }
 async function getJSON(url) {
   const r = await fetch(url, {signal: AbortSignal.timeout(12000)});
   if (!r.ok && r.status !== 404) throw new Error(r.status);
@@ -271,11 +279,15 @@ async function processShot() {
   if (!gem()) { tab = 'prog'; render(); $('#ai')?.scrollIntoView(); return toast('Set up Photo AI first. It is free and takes a minute.'); }
   const me = shot; me.busy = true; me.err = ''; render();
   gemNote = t => { me.note = t; if (shot === me && tab === 'food') { const el = $('#busynote'); if (el) el.textContent = t; } };
-  const out = await askGem(me.desc, jpeg64(me.bitmap, 1024));
+  me.b64 ||= jpeg64(me.bitmap, 1024);
+  try { localStorage.setItem(PEND, JSON.stringify({desc: me.desc, b64: me.b64, t: Date.now()})); } catch {}
+  const out = await askGem(me.desc, me.b64);
+  if (!out) localStorage.removeItem(PEND);
   gemNote = null; me.busy = false;
   if (shot !== me) return;
   me.err = out ? '' : gemLast;
-  if (out) { fromGem(out, 'photo'); if (out.items.length) { dropShot(); render(); } } else render();
+  const away = tab !== 'food' || sub !== '';
+  if (out) { if (out.items.length) dropShot(); fromGem(out, 'photo', away); render(); } else { if (away) toast(gemLast); render(); }
 }
 function useAnswer(text) {
   const {items, bad} = R.parseFood(text);
@@ -394,7 +406,7 @@ function viewProg() {
 function render() {
   if (seenDay !== today()) { seenDay = today(); day = null; } // a new day opens on its own workout
   $('#app').innerHTML = tab === 'work' ? viewWork() : tab === 'food' ? (sub === 'look' ? viewLook() : viewFood()) : viewProg();
-  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  document.querySelectorAll('nav button').forEach(b => { b.classList.toggle('on', b.dataset.tab === tab); b.classList.toggle('dot', b.dataset.tab === 'food' && tab !== 'food' && !!(picks || shot?.busy)); });
 }
 function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('show'), 4500); }
 const prune = (s, id) => { const l = S.log[s]; if (l && l.ex[id] && !R.done(l.ex[id])) { delete l.ex[id]; if (!Object.values(l.ex).some(R.done)) l.finished = false; } };
@@ -483,6 +495,12 @@ document.addEventListener('input', ev => { if (ev.target.dataset.desc && shot) s
 document.addEventListener('visibilitychange', () => { if (!document.hidden && seenDay !== today()) render(); });
 if (S.widget && !S.topic) S.widget = false; // set up before the widget updated itself
 if (S.wait && Date.now() - S.wait.t < 2 * 36e5) tab = 'food'; else S.wait = null; // back from Claude
+// Back after the iPhone closed Lift in the middle of a photo: pick it up again.
+try {
+  const p0 = JSON.parse(localStorage.getItem(PEND) || 'null');
+  if (p0 && p0.b64 && Date.now() - p0.t < 3 * 36e5 && gem()) { shot = {url: 'data:image/jpeg;base64,' + p0.b64, b64: p0.b64, desc: p0.desc || '', ready: true, code: null, note: 'Finishing your last photo...'}; tab = 'food'; setTimeout(processShot, 300); }
+  else localStorage.removeItem(PEND);
+} catch { localStorage.removeItem(PEND); }
 save(); render();
 fetch('widget.js').then(r => r.text()).then(t => { widgetText = t; }, () => {});
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
