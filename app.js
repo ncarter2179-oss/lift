@@ -163,10 +163,13 @@ async function askGem(desc, b64) {
     for (const api of [g.api || 'gc', g.api === 'ix' ? 'gc' : 'ix']) {
       for (const think of [true, false]) {
         if (Date.now() - start > 110000) break;
-        gemNote?.(model === ladder[0] ? 'Gemini is reading your photo...' : 'Google is busy. Trying a lighter model...');
+        gemNote?.((model === ladder[0] ? 'Gemini is reading your photo...' : 'Google is busy. Trying a lighter model...') + ' Keep Lift open.');
         let r, out;
         try { ({r, out} = await gemCall({...g, model, api}, desc, b64, think)); }
-        catch (e) { last = e.name === 'TimeoutError' ? 'Google took too long to answer.' : 'Could not reach Google. Check your signal.'; if (e.name !== 'TimeoutError') { gemLast = last; toast(last); return null; } break; }
+        catch (e) { // a dropped connection is tried again on the next model; only a phone with no signal stops here
+          if (!navigator.onLine) { gemLast = 'Your phone is offline. Try again when you have signal, or type it in.'; toast(gemLast); return null; }
+          last = e.name === 'TimeoutError' ? 'Google took too long to answer.' : `The connection to Google dropped (${String(e.message || e.name).slice(0, 60)}).`;
+          await new Promise(z => setTimeout(z, 600)); break; }
         if (!out.err) { localStorage.setItem(GKEY, JSON.stringify({...g, model, api})); return out; }
         last = (out.reason === 'API_KEY_INVALID' || r.status === 401 || r.status === 403 ? 'Your Gemini key stopped working. Check it in Progress.' : r.status === 429 ? 'The free limit is used up for now.' : 'Google said: ' + out.err) + ` (${[out.reason, r.status, model].filter(Boolean).join(', ')})`;
         if (r.status === 401 || r.status === 403) { gemLast = last; toast(last); return null; }
@@ -175,7 +178,7 @@ async function askGem(desc, b64) {
         api === 'gc' && (r.status === 429 || r.status >= 500) && await new Promise(z => setTimeout(z, 800));
         break;
       }
-      if (/(429|50\d), /.test(last || '') || /too long/.test(last || '')) break; // busy or out: next model, not the other way in
+      if (/(429|50\d), /.test(last || '') || /too long|dropped/.test(last || '')) break; // busy or out: next model, not the other way in
     }
   }
   gemLast = (last || 'Google did not answer.') + ' Try again in a minute, or type it in.';
