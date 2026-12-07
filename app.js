@@ -127,11 +127,11 @@ const GKEY = 'lift.gkey', GAPI = 'https://generativelanguage.googleapis.com/v1be
 const gem = () => { try { const g = JSON.parse(localStorage.getItem(GKEY)); return g && g.key && g.model ? g : null; } catch { return null; } };
 let gemErr = '';
 // One small test question picks the way in: the older generateContent, or the newer Interactions API (new "AQ." keys).
-async function gemCall(g, desc, b64) {
-  const h = {'content-type': 'application/json', 'x-goog-api-key': g.key}, signal = AbortSignal.timeout(90000);
+async function gemCall(g, desc, b64, think) {
+  const h = {'content-type': 'application/json', 'x-goog-api-key': g.key}, signal = AbortSignal.timeout(40000);
   const r = g.api === 'ix'
-    ? await fetch(GAPI.replace('/models', '/interactions'), {method: 'POST', headers: h, body: JSON.stringify(R.ixBody(g.model, desc, b64)), signal})
-    : await fetch(`${GAPI}/${g.model}:generateContent`, {method: 'POST', headers: h, body: JSON.stringify(R.gemBody(desc, b64)), signal});
+    ? await fetch(GAPI.replace('/models', '/interactions'), {method: 'POST', headers: h, body: JSON.stringify(R.ixBody(g.model, desc, b64, think)), signal})
+    : await fetch(`${GAPI}/${g.model}:generateContent`, {method: 'POST', headers: h, body: JSON.stringify(R.gemBody(desc, b64, think)), signal});
   return {r, out: R.parseGem(await r.json().catch(() => null))};
 }
 async function gemSetup(key) {
@@ -150,23 +150,35 @@ async function gemSetup(key) {
   gemErr = 'Google said: ' + why; toast('Google did not accept the key. The reason is under the box.'); render();
 }
 let gemLast = ''; // Google's last refusal, kept on screen so it can be read or sent
-async function askGem(desc, b64, again) {
+let gemNote = null; // shows which model is being tried
+// Busy, slow or out of free requests on one model: try the next free model. Wrong format: try the other way in.
+async function askGem(desc, b64) {
   const g = gem();
   gemLast = '';
   if (!g) { toast('Set up Photo AI first (free). It is in Progress.'); tab = 'prog'; render(); $('#ai')?.scrollIntoView(); return null; }
-  let r, out;
-  try { ({r, out} = await gemCall(g, desc, b64)); } catch (e) { gemLast = e.name === 'TimeoutError' ? 'Google took too long. Try again.' : 'Could not reach Google. Check your signal.'; toast(gemLast); return null; }
-  if (!out.err) return out;
-  if (r.status === 404 && !again) { // the model was retired: pick the newest again, once
-    try { const m = R.pickModel(await (await fetch(GAPI + '?pageSize=200', {headers: {'x-goog-api-key': g.key}})).json()); if (m && m !== g.model) { localStorage.setItem(GKEY, JSON.stringify({...g, model: m})); return askGem(desc, b64, true); } } catch {}
+  if (!g.models) { try { const r0 = await fetch(GAPI + '?pageSize=200', {headers: {'x-goog-api-key': g.key}, signal: AbortSignal.timeout(10000)}); if (r0.ok) g.models = R.modelLadder(await r0.json()); } catch {} }
+  const ladder = [...new Set([g.model, ...(g.models || []), 'gemini-flash-lite-latest'])].slice(0, 5), start = Date.now();
+  let last = null;
+  for (const model of ladder) {
+    for (const api of [g.api || 'gc', g.api === 'ix' ? 'gc' : 'ix']) {
+      for (const think of [true, false]) {
+        if (Date.now() - start > 110000) break;
+        gemNote?.(model === ladder[0] ? 'Gemini is reading your photo...' : 'Google is busy. Trying a lighter model...');
+        let r, out;
+        try { ({r, out} = await gemCall({...g, model, api}, desc, b64, think)); }
+        catch (e) { last = e.name === 'TimeoutError' ? 'Google took too long to answer.' : 'Could not reach Google. Check your signal.'; if (e.name !== 'TimeoutError') { gemLast = last; toast(last); return null; } break; }
+        if (!out.err) { localStorage.setItem(GKEY, JSON.stringify({...g, model, api})); return out; }
+        last = (out.reason === 'API_KEY_INVALID' || r.status === 401 || r.status === 403 ? 'Your Gemini key stopped working. Check it in Progress.' : r.status === 429 ? 'The free limit is used up for now.' : 'Google said: ' + out.err) + ` (${[out.reason, r.status, model].filter(Boolean).join(', ')})`;
+        if (r.status === 401 || r.status === 403) { gemLast = last; toast(last); return null; }
+        if (r.status === 400 && think && /think/i.test(out.err)) continue; // this model has no thinking setting: ask again without it
+        if (r.status === 400 || r.status === 404) break; // try the other way in
+        api === 'gc' && (r.status === 429 || r.status >= 500) && await new Promise(z => setTimeout(z, 800));
+        break;
+      }
+      if (/(429|50\d), /.test(last || '') || /too long/.test(last || '')) break; // busy or out: next model, not the other way in
+    }
   }
-  if (r.status !== 429 && !again) { // the other way in may take photos when this one does not
-    try {
-      const other = {...g, api: g.api === 'ix' ? 'gc' : 'ix'}, res = await gemCall(other, desc, b64);
-      if (res.r.ok && !res.out.err) { localStorage.setItem(GKEY, JSON.stringify(other)); return res.out; }
-    } catch {}
-  }
-  gemLast = (r.status === 429 ? 'The free limit is used up for now. Try again later, or type it in.' : out.reason === 'API_KEY_INVALID' || r.status === 403 ? 'Your Gemini key stopped working. Check it in Progress.' : 'Google said: ' + out.err) + ` (${[out.reason, r.status].filter(Boolean).join(', ')})`;
+  gemLast = (last || 'Google did not answer.') + ' Try again in a minute, or type it in.';
   toast(gemLast);
   return null;
 }
@@ -254,9 +266,10 @@ async function processShot() {
   if (shot.bad) return toast('That photo could not be opened. Take another.');
   if (shot.code) { const me = shot, ok = await lookup(shot.code); if (shot === me) { if (ok) dropShot(); else shot.code = null; render(); } return; }
   if (!gem()) { tab = 'prog'; render(); $('#ai')?.scrollIntoView(); return toast('Set up Photo AI first. It is free and takes a minute.'); }
-  const me = shot; me.busy = true; render();
-  const out = await askGem(me.desc, jpeg64(me.bitmap, 1280));
-  me.busy = false;
+  const me = shot; me.busy = true; me.err = ''; render();
+  gemNote = t => { me.note = t; if (shot === me && tab === 'food') { const el = $('#busynote'); if (el) el.textContent = t; } };
+  const out = await askGem(me.desc, jpeg64(me.bitmap, 1024));
+  gemNote = null; me.busy = false;
   if (shot !== me) return;
   me.err = out ? '' : gemLast;
   if (out) { fromGem(out, 'photo'); if (out.items.length) { dropShot(); render(); } } else render();
@@ -270,7 +283,7 @@ function useAnswer(text) {
 
 function photoCard() {
   return `<div class="card" style="margin-top:14px"><img class="shot" src="${shot.url}" alt="Your photo">
-    <div class="sub" style="margin:8px 0">${!shot.ready ? 'Looking for a barcode...' : shot.code ? `Barcode found: ${shot.code}` : shot.busy ? 'Gemini is reading your photo...' : 'Add a quick description, then tap Process. Gemini reads it right here, free.'}</div>
+    <div class="sub" style="margin:8px 0">${!shot.ready ? 'Looking for a barcode...' : shot.code ? `Barcode found: ${shot.code}` : shot.busy ? `<span id="busynote">${esc(shot.note || 'Gemini is reading your photo...')}</span>` : 'Add a quick description, then tap Process. Gemini reads it right here, free.'}</div>
     ${shot.err ? `<div class="down" style="font-size:14px;margin-bottom:8px">${esc(shot.err)}</div>` : ''}
     <textarea data-desc="1" rows="2" placeholder="Quick description, like 6 oz chicken, 1 cup rice, no oil" aria-label="Description">${esc(shot.desc)}</textarea>
     <button class="btn" style="margin-top:8px" data-act="process" ${shot.ready && !shot.busy ? '' : 'disabled'}>${!shot.ready ? 'Reading...' : shot.busy ? 'Working...' : shot.code ? 'Look it up' : gem() ? 'Process' : 'Set up Photo AI'}</button>

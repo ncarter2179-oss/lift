@@ -133,16 +133,16 @@ const R = (() => {
   // ----- Google Gemini (free tier), for meal photos and food questions -----
   const GEM_SCHEMA = {type: 'object', properties: {items: {type: 'array', items: {type: 'object', properties: {name: {type: 'string'}, portion: {type: 'string'}, calories: {type: 'number'}, protein: {type: 'number'}}, required: ['name', 'portion', 'calories', 'protein']}}, note: {type: 'string'}}, required: ['items']};
   const GEM_RULES = 'You estimate calories and protein (grams) for a personal food log. The person\'s description is more reliable than the photo: use it for portions, cooking method and the restaurant. If you see a nutrition facts label, read its numbers per serving and multiply by the servings described. List each food separately with its portion. No totals. Give one best estimate, never a range. If there is no food, return no items and say why in note.';
-  function gemBody(desc, b64) {
+  function gemBody(desc, b64, think) {
     const parts = [{text: GEM_RULES + '\nDescription: ' + (String(desc || '').slice(0, 500) || 'none')}];
     if (b64) parts.push({inline_data: {mime_type: 'image/jpeg', data: b64}});
-    return {contents: [{role: 'user', parts}], generationConfig: {responseMimeType: 'application/json', responseJsonSchema: GEM_SCHEMA}};
+    return {contents: [{role: 'user', parts}], generationConfig: {responseMimeType: 'application/json', responseJsonSchema: GEM_SCHEMA, ...(think ? {thinkingConfig: {thinkingLevel: 'LOW'}} : {})}};
   }
   // The same question for Google's newer Interactions API (used when the older one refuses the key).
-  function ixBody(model, desc, b64) {
+  function ixBody(model, desc, b64, think) {
     const input = [{type: 'text', text: GEM_RULES + '\nDescription: ' + (String(desc || '').slice(0, 500) || 'none')}];
     if (b64) input.push({type: 'image', data: b64, mime_type: 'image/jpeg'});
-    return {model, input, response_format: {type: 'text', mime_type: 'application/json', schema: GEM_SCHEMA}};
+    return {model, input, response_format: {type: 'text', mime_type: 'application/json', schema: GEM_SCHEMA}, ...(think ? {generation_config: {thinking_level: 'low'}} : {})};
   }
   // Google's answer (either API) -> {items: [{n, cal, p, size}], note} or {err, code, reason}
   function parseGem(j) {
@@ -161,6 +161,12 @@ const R = (() => {
       .map(x => ({n: String((x && x.name) || 'Food').slice(0, 60), size: String((x && x.portion) || '').slice(0, 40), cal: Math.round(+x.calories), p: Math.round(+x.protein)}))
       .filter(x => isFinite(x.cal) && isFinite(x.p) && x.cal >= 0 && x.cal <= 5000 && x.p >= 0 && x.p <= 400);
     return {items, note: String((o && o.note) || '').slice(0, 200)};
+  }
+  // Free models to try in turn: Flash newest first, then Flash-Lite (lighter, usually less busy).
+  function modelLadder(j) {
+    const names = ((j && j.models) || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent')).map(m => String(m.name).replace(/^models\//, ''));
+    const by = re => names.map(n => [n, re.exec(n)]).filter(x => x[1]).sort((a, b) => +b[1][1] - +a[1][1]).map(x => x[0]);
+    return [...by(/^gemini-(\d+(?:\.\d+)?)-flash$/).slice(0, 2), ...by(/^gemini-(\d+(?:\.\d+)?)-flash-lite$/).slice(0, 2)];
   }
   // Newest plain Flash model the key can use.
   function pickModel(j) {
@@ -191,6 +197,6 @@ const R = (() => {
     return {items, bad};
   }
 
-  return {gemBody, ixBody, parseGem, pickModel, parseOFF, menuWords, menuUrl, menuRows, widgetData, parseFood, iso, addDays, dayIdx, weekStart, daysBetween, abWeek, exOn, done, grows, usesW, baseGoal, missed, target, dayDone, streak, weightNow, calGoal, calChange};
+  return {modelLadder, gemBody, ixBody, parseGem, pickModel, parseOFF, menuWords, menuUrl, menuRows, widgetData, parseFood, iso, addDays, dayIdx, weekStart, daysBetween, abWeek, exOn, done, grows, usesW, baseGoal, missed, target, dayDone, streak, weightNow, calGoal, calChange};
 })();
 if (typeof module !== 'undefined') module.exports = R;
