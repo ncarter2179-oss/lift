@@ -79,17 +79,19 @@ const R = (() => {
     const cal = Math.max(bmr * 1.2, bmr * 1.55 + {trim, hold: 0, build: 250}[md] + S.calAdj); // never below resting needs, given the training
     return {mode: md, cal: Math.round(cal / 10) * 10, protein: Math.round(lb * 0.9 / 5) * 5};
   }
-  // At most every 2 weeks: this week's average weight against last week's. Returns the calorie change.
-  function calChange(S, today) {
-    const b = S.body;
-    if (b.length < 4 || daysBetween(b[0].date, today) < 14 || (S.adjAt && daysBetween(S.adjAt, today) < 14)) return 0;
-    const avg = (from, to) => { const v = b.filter(x => x.date > from && x.date <= to).map(x => x.lb); return v.length ? v.reduce((a, c) => a + c) / v.length : null; };
-    const now = avg(addDays(today, -7), today), before = avg(addDays(today, -14), addDays(today, -7));
-    if (now == null || before == null) return 0;
-    const rate = now - before, md = mode(S.me, now);
-    if (md === 'trim') { const aim = S.me.pace === 'steady' ? -1 : -0.5; return rate > aim / 2 ? -150 : rate < aim * 2.5 ? 150 : 0; }
-    if (md === 'build') return rate < 0.1 ? 150 : rate > 0.75 ? -150 : 0;
-    return rate > 0.5 ? -100 : rate < -0.5 ? 100 : 0;
+  // Every week: how fast is weight really moving (best-fit line through the last 14 days of weigh-ins),
+  // against the aim for the goal? About 500 calories a day = 1 lb a week, so the goal moves by the gap, at most 250 a week.
+  function calCheck(S, today) {
+    if (S.adjAt && daysBetween(S.adjAt, today) < 7) return null;
+    const pts = S.body.filter(b => b.date > addDays(today, -14) && b.date <= today).map(b => [daysBetween(today, b.date), +b.lb]).filter(p => p[1] > 0);
+    if (pts.length < 4 || pts[pts.length - 1][0] - pts[0][0] < 7) return null;
+    const mx = pts.reduce((a, p) => a + p[0], 0) / pts.length, my = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+    const rate = Math.round(pts.reduce((a, p) => a + (p[0] - mx) * (p[1] - my), 0) / pts.reduce((a, p) => a + (p[0] - mx) ** 2, 0) * 7 * 100) / 100; // lb a week
+    const md = mode(S.me, my), aim = md === 'trim' ? (S.me.pace === 'steady' ? -1 : -0.5) : md === 'build' ? 0.25 : 0;
+    const gap = rate - aim;
+    let adj = Math.abs(gap) < 0.2 ? 0 : Math.max(-250, Math.min(250, Math.round(-gap * 500 / 10) * 10));
+    adj = Math.max(-750, Math.min(750, (S.calAdj || 0) + adj)) - (S.calAdj || 0); // never more than 750 away from the formula
+    return {adj, rate, aim};
   }
 
   // ----- food lookups -----
@@ -199,6 +201,6 @@ const R = (() => {
     return {items, bad};
   }
 
-  return {modelLadder, gemBody, ixBody, parseGem, pickModel, parseOFF, menuWords, menuUrl, menuRows, widgetData, parseFood, iso, addDays, dayIdx, weekStart, daysBetween, abWeek, exOn, done, grows, usesW, baseGoal, missed, target, dayDone, streak, weightNow, calGoal, calChange};
+  return {calCheck, modelLadder, gemBody, ixBody, parseGem, pickModel, parseOFF, menuWords, menuUrl, menuRows, widgetData, parseFood, iso, addDays, dayIdx, weekStart, daysBetween, abWeek, exOn, done, grows, usesW, baseGoal, missed, target, dayDone, streak, weightNow, calGoal};
 })();
 if (typeof module !== 'undefined') module.exports = R;

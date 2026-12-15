@@ -57,6 +57,7 @@ if (!data) {
   }
   w.addSpacer(6);
   line(doneToday ? 'Done today' : 'Today: ' + data.titles[idx], Font.mediumSystemFont(12), TEXT);
+  if (data.at) { const h = (Date.now() - data.at) / 36e5; line(h > 24 ? 'Open Lift to update' : 'Updated ' + new Date(data.at).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}), Font.systemFont(10), DIM); }
 }
 w.refreshAfterDate = new Date(Date.now() + 15 * 60 * 1000);
 if (!config.runsInWidget) await w.presentSmall(); else Script.setWidget(w);

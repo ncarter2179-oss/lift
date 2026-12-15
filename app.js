@@ -84,14 +84,14 @@ function finish() {
 let sending = false;
 async function pushWidget() {
   if (!S.widget || !S.topic || sending || !navigator.onLine) return;
-  const body = JSON.stringify(R.widgetData(PLAN, S, today()));
-  if (S.sent && S.sent.body === body && Date.now() - S.sent.t < 3 * 36e5) return; // messages last 12 hours, so send again now and then
+  const base = JSON.stringify(R.widgetData(PLAN, S, today())), body = JSON.stringify({...JSON.parse(base), at: Date.now()});
+  if (S.sent && S.sent.body === base && Date.now() - S.sent.t < 36e5) return; // messages last 12 hours, so send again every hour Lift is open
   sending = true;
   let ok = false;
   try {
     const r = await fetch('https://ntfy.sh/' + S.topic, {method: 'POST', body, keepalive: true, signal: AbortSignal.timeout(12000)});
-    if (r.ok) { ok = true; S.sent = {body, t: Date.now()}; localStorage.setItem(KEY, JSON.stringify(S)); }
-  } catch { /* tried again on the next change, or when Lift is opened */ }
+    if (r.ok) { ok = true; S.sent = {body: base, t: Date.now()}; S.sendErr = ''; localStorage.setItem(KEY, JSON.stringify(S)); } else S.sendErr = 'ntfy.sh said ' + r.status;
+  } catch (e) { S.sendErr = String(e.message || e.name).slice(0, 60); /* tried again on the next change, or when Lift is opened */ }
   sending = false;
   if (ok) pushWidget(); // in case something changed while it was sending
 }
@@ -99,6 +99,13 @@ const newTopic = () => 'lift-' + [...crypto.getRandomValues(new Uint8Array(16))]
 window.addEventListener('online', pushWidget);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) pushWidget(); });
 
+// Weekly calorie check from the weight trend (also run when Lift opens).
+function weekly() {
+  const c = R.calCheck(S, today());
+  if (!c) return;
+  S.calAdj = (S.calAdj || 0) + c.adj; S.adjAt = today(); S.check = {...c, date: today()};
+  if (c.adj) toast(`Your weight trend is ${c.rate > 0 ? '+' : ''}${c.rate} lb a week, so your goal moved ${c.adj > 0 ? '+' : ''}${c.adj} calories a day.`);
+}
 // ----- food -----
 function viewFood() {
   const g = R.calGoal(S, today()), list = S.food[today()] || [], m = S.me, lastBw = S.body[S.body.length - 1];
@@ -117,7 +124,7 @@ function viewFood() {
     <h2>Today</h2>${list.length ? list.map((x, i) => `<div class="card row"><div><div class="name">${esc(x.n)}</div><div class="target">${x.cal} cal · ${x.p} g protein</div></div>
       <div style="white-space:nowrap"><button class="link" data-act="star" data-i="${i}">Save</button><button class="link" data-act="delfood" data-i="${i}">Remove</button></div></div>`).join('') : '<p class="sub">Nothing yet today.</p>'}
     <h2>Body weight</h2><div class="card"><div class="row"><input id="bw" type="number" step="any" inputmode="decimal" placeholder="Today's weight (${PLAN.unit})" aria-label="Today's weight"><button class="btn" style="width:auto;padding:0 20px;height:44px" data-act="bw">Save</button></div>
-      <div class="sub" style="margin-top:8px">${lastBw ? `Last: ${lastBw.lb} ${PLAN.unit}, ${fmt(lastBw.date)}. ` : ''}Weigh in a few times a week. Every 2 weeks your goal adjusts to your trend.${S.calAdj ? ` Adjusted ${S.calAdj > 0 ? '+' : ''}${S.calAdj} cal so far.` : ''}</div></div>
+      <div class="sub" style="margin-top:8px">${lastBw ? `Last: ${lastBw.lb} ${PLAN.unit}, ${fmt(lastBw.date)}. ` : ''}${S.check ? `Trend ${S.check.rate > 0 ? '+' : ''}${S.check.rate} lb a week, aim ${S.check.aim > 0 ? '+' : ''}${S.check.aim}. ${S.check.adj ? `Goal moved ${S.check.adj > 0 ? '+' : ''}${S.check.adj}` : 'On track'} on ${fmt(S.check.date)}. Next check ${fmt(R.addDays(S.check.date, 7))}. ` : 'Weigh in at least 4 times over a week or two, and Lift checks your trend every week. '}Weigh in a few times a week.${S.calAdj ? ` Adjusted ${S.calAdj > 0 ? '+' : ''}${S.calAdj} cal so far.` : ''}</div></div>
     <h2>Your details</h2><div class="card"><div class="grid2">${f('age', 'Age')}<label>Sex<select data-me="sex"><option value=""></option><option value="m" ${m.sex === 'm' ? 'selected' : ''}>Male</option><option value="f" ${m.sex === 'f' ? 'selected' : ''}>Female</option></select></label>
       ${f('ft', 'Height (ft)')}${f('inch', 'Height (in)')}${S.body.length ? '' : f('lb', `Weight (${PLAN.unit})`)}${f('lo', `Stay above (${PLAN.unit})`)}${f('hi', `Stay below (${PLAN.unit})`)}
       <label>Trim speed<select data-me="pace"><option value="slow" ${m.pace !== 'steady' ? 'selected' : ''}>Slow, about 1/2 lb a week</option><option value="steady" ${m.pace === 'steady' ? 'selected' : ''}>Steady, about 1 lb a week</option></select></label></div></div>`;
@@ -395,8 +402,8 @@ function viewProg() {
       <div class="row" style="margin-top:10px"><input id="gk" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste your key" aria-label="Gemini key"><button class="chip" data-act="gemsave">Save</button></div>${gemErr ? `<div class="down" style="font-size:14px;margin-top:8px">${esc(gemErr)}</div>` : ''}`}
       <div class="sub" style="margin-top:8px">Free, with a daily limit. Google may use these photos and descriptions to improve its products. The key stays on this phone and is never in your backup.</div></div>
     <h2>Widget</h2><div class="card"><div class="sub">Needs the free Scriptable app. 1. Tap Copy script. 2. In Scriptable: + at the top right, paste, name it Lift Streak, Done. 3. On your home screen: hold, Edit, Add Widget, Scriptable, small. Hold the widget, Edit Widget, choose Lift Streak. After that it updates itself.</div>
-      <div class="row" style="margin-top:10px"><button class="chip" data-act="copyw">Copy script</button>${S.widget ? '<button class="chip" data-act="woff">Turn off</button>' : ''}</div>
-      <div class="sub" style="margin-top:8px">${S.widget ? (S.sent ? 'On. Last sent ' + new Date(S.sent.t).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'}) + '.' : 'On. Nothing sent yet.') : 'Off.'} It sends only your streak, the days you trained and workout names, through ntfy.sh.</div></div>
+      <div class="row" style="margin-top:10px"><button class="chip" data-act="copyw">Copy script</button>${S.widget ? '<button class="chip" data-act="wsend">Send now</button><button class="chip" data-act="woff">Turn off</button>' : ''}</div>
+      <div class="sub" style="margin-top:8px">${S.widget ? (S.sent ? 'On. Last sent ' + new Date(S.sent.t).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'}) + '.' : 'On. Nothing sent yet.') + (S.sendErr ? ' Last try failed: ' + esc(S.sendErr) + '.' : '') : 'Off.'} It sends only your streak, the days you trained and workout names, through ntfy.sh.</div></div>
     <h2>Settings</h2><div class="card"><div class="row"><span>This is week ${R.abWeek(S, today())}</span><button class="chip" data-act="flip">Switch to ${R.abWeek(S, today()) === 'A' ? 'B' : 'A'}</button></div>
       <div class="row" style="margin-top:12px"><span>Backup</span><span><button class="chip" data-act="backup">Copy</button> <button class="chip" data-act="restore">Restore</button></span></div>
       <div class="sub" style="margin-top:8px">Your data is only on this phone. Copy it now and then, and paste it in Notes.</div></div>`;
@@ -456,6 +463,7 @@ document.addEventListener('click', ev => {
   if (a === 'copyw') { if (!widgetText) return toast('Not ready yet. Try again in a moment.');
     S.topic ||= newTopic(); S.widget = true; S.sent = null;
     navigator.clipboard.writeText(widgetText.replace('__TOPIC__', S.topic)).then(() => toast('Copied. Paste it in Scriptable.'), () => toast('Could not copy.')); }
+  if (a === 'wsend') { S.sent = null; S.sendErr = ''; pushWidget().then(() => { toast(S.sendErr ? 'Could not send: ' + S.sendErr : 'Sent. The widget picks it up within about 15 to 30 minutes.'); render(); }); return; }
   if (a === 'woff') { S.widget = false; S.topic = null; S.sent = null; toast('Widget off. Delete the script in Scriptable too.'); }
   if (a === 'flip') S.flip = !S.flip;
   if (a === 'backup') { navigator.clipboard.writeText(JSON.stringify(S)).then(() => toast('Copied. Paste it in Notes.'), () => toast('Could not copy.')); return; }
@@ -469,7 +477,7 @@ document.addEventListener('click', ev => {
   if (a === 'star') { const f = S.food[today()][i]; if (!S.meals.some(m => m.n === f.n)) S.meals.push({...f}); toast(`${f.n} saved to quick add.`); }
   if (a === 'bw') { const lb = +$('#bw').value; if (!lb) return;
     S.body = S.body.filter(x => x.date !== today()); S.body.push({date: today(), lb}); S.me.lb = lb;
-    const c = R.calChange(S, today()); if (c) { S.calAdj += c; S.adjAt = today(); toast(`From your weight trend, your goal is now ${c > 0 ? '+' : ''}${c} calories a day.`); } }
+    weekly(); }
   save(); render();
 });
 document.addEventListener('change', ev => {
@@ -494,6 +502,7 @@ document.addEventListener('change', ev => {
 document.addEventListener('input', ev => { if (ev.target.dataset.desc && shot) shot.desc = ev.target.value; });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && seenDay !== today()) render(); });
 if (S.widget && !S.topic) S.widget = false; // set up before the widget updated itself
+weekly();
 if (S.wait && Date.now() - S.wait.t < 2 * 36e5) tab = 'food'; else S.wait = null; // back from Claude
 // Back after the iPhone closed Lift in the middle of a photo: pick it up again.
 try {
