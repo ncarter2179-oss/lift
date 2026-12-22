@@ -164,7 +164,7 @@ let gemNote = null; // shows which model is being tried
 async function askGem(desc, b64) {
   const g = gem();
   gemLast = '';
-  if (!g) { toast('Set up Photo AI first (free). It is in Progress.'); tab = 'prog'; render(); $('#ai')?.scrollIntoView(); return null; }
+  if (!g) { toast('Set up Photo AI first (free). It is in Progress.'); tab = 'prog'; openSecs.add('ai'); render(); $('#sec-ai')?.scrollIntoView(); return null; }
   if (!g.models) { try { const r0 = await fetch(GAPI + '?pageSize=200', {headers: {'x-goog-api-key': g.key}, signal: AbortSignal.timeout(10000)}); if (r0.ok) g.models = R.modelLadder(await r0.json()); } catch {} }
   const ladder = [...new Set([g.model, ...(g.models || []), 'gemini-flash-lite-latest'])].slice(0, 5);
   let tries = 0; // counted, not timed: time spent outside Lift should not use up the tries
@@ -284,7 +284,7 @@ async function processShot() {
   if (!shot?.ready) return;
   if (shot.bad) return toast('That photo could not be opened. Take another.');
   if (shot.code) { const me = shot, ok = await lookup(shot.code); if (shot === me) { if (ok) dropShot(); else shot.code = null; render(); } return; }
-  if (!gem()) { tab = 'prog'; render(); $('#ai')?.scrollIntoView(); return toast('Set up Photo AI first. It is free and takes a minute.'); }
+  if (!gem()) { tab = 'prog'; openSecs.add('ai'); render(); $('#sec-ai')?.scrollIntoView(); return toast('Set up Photo AI first. It is free and takes a minute.'); }
   const me = shot; me.busy = true; me.err = ''; render();
   gemNote = t => { me.note = t; if (shot === me && tab === 'food') { const el = $('#busynote'); if (el) el.textContent = t; } };
   me.b64 ||= jpeg64(me.bitmap, 1024);
@@ -385,29 +385,47 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && cam
 document.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.target.id === 'rq') { ev.preventDefault(); ev.target.blur(); findMenu(); } });
 
 // ----- progress -----
+// Drop-down sections. What is open stays open when the page redraws.
+const openSecs = new Set();
+const sec = (id, title, right, body) => `<details class="card sec" id="sec-${id}" data-sec="${id}" ${openSecs.has(id) ? 'open' : ''}><summary class="row"><span class="name">${title}</span><span class="secr">${right}<i class="chev"></i></span></summary>${body}</details>`;
+document.addEventListener('toggle', ev => { const k = ev.target.dataset?.sec; if (k) ev.target.open ? openSecs.add(k) : openSecs.delete(k); }, true);
+
 function viewProg() {
   const st = R.streak(S, today()), days = Object.keys(S.log).filter(d => Object.values(S.log[d].ex).some(R.done)).sort().reverse();
   const show = (e, x) => (x.w != null ? `${x.w} ${e.prog === 'speed' ? 'mph' : PLAN.unit} · ` : '') + x.sets.map(v => v ?? '-').join(', ') + (x.feel ? ` · ${{easy: 'too easy', zone: 'in zone 2', hard: 'too hard'}[x.feel]}` : '') + (x.effort ? ` · effort ${x.effort}` : '');
-  const logs = allEx().map(e => { const ds = days.filter(d => R.done(S.log[d].ex[e.id])); if (!ds.length) return '';
-    const t = R.target(PLAN, S, e, R.addDays(today(), 1));
+  let ups = 0, downs = 0;
+  const exRow = e => {
+    const ds = days.filter(d => R.done(S.log[d].ex[e.id]));
+    if (!ds.length) return '';
+    const t = R.target(PLAN, S, e, R.addDays(today(), 1)), up = t.note.startsWith('up'), down = !up && !!t.note, k = 'ex-' + e.id;
+    if (up) ups++; if (down) downs++;
     const next = R.grows(e) && t.v != null ? `${t.v}${e.prog === 'lb' ? ' ' + PLAN.unit : e.prog === 'speed' ? ' mph' : U[e.unit] || ''}` : '';
-    return `<details class="card"><summary class="row"><span class="name">${esc(e.name)}</span><span><b>${next}</b> <span class="${t.note.startsWith('up') ? 'up' : 'down'}">${t.note.startsWith('up') ? '▲' : t.note ? '▼' : ''}</span></span></summary>
-      ${ds.slice(0, 26).map(d => `<div class="row target" style="padding-top:6px"><span>${fmt(d)}</span><span>${esc(show(e, S.log[d].ex[e.id]))}</span></div>`).join('')}</details>`; }).join('');
-  const begin = allEx().filter(e => (R.usesW(e) || (e.prog === 'manual' && !e.parts)) && !days.some(d => R.done(S.log[d].ex[e.id]) && S.log[d].ex[e.id].w != null))
-    .map(e => `<label class="row" style="padding-top:8px;color:var(--text);font-size:15px"><span>${esc(e.name)}</span><input class="w-in" style="flex:none" type="number" step="any" inputmode="decimal" placeholder="${e.prog === 'speed' ? 'mph' : PLAN.unit}" data-start="${e.id}" value="${S.start[e.id] ?? ''}"></label>`).join('');
+    return `<details class="exrow" data-sec="${k}" ${openSecs.has(k) ? 'open' : ''}><summary class="row"><span>${esc(e.name)}</span><span class="secr"><b>${next}</b>${up ? '<span class="up">▲</span>' : down ? '<span class="down">▼</span>' : ''}<i class="chev"></i></span></summary>
+      <div class="hist">${ds.slice(0, 26).map(d => `<div class="row target"><span>${fmt(d)}</span><span>${esc(show(e, S.log[d].ex[e.id]))}</span></div>`).join('')}</div></details>`;
+  };
+  const seen = new Set();
+  const logs = PLAN.days.map(d => { const rows = d.ex.filter(e => !seen.has(e.id) && seen.add(e.id)).map(exRow).join(''); return rows ? `<div class="dayh">${d.day} · ${esc(d.title)}</div>${rows}` : ''; }).join('');
+  const begin = allEx().filter(e => (R.usesW(e) || (e.prog === 'manual' && !e.parts)) && !days.some(d => R.done(S.log[d].ex[e.id]) && S.log[d].ex[e.id].w != null));
+  const g = gem(), ab = R.abWeek(S, today());
   return `<header><div><h1>Progress</h1></div></header>
-    <div class="card"><div class="sub">Streak</div><div class="big">${st.n} <span style="font-size:22px">day${st.n === 1 ? '' : 's'}</span></div><div class="sub" style="margin:8px 0 12px">Best: ${st.best} · Revives left this month: ${st.left} of 4</div><div class="sub" style="margin:-6px 0 12px">A missed day uses one by itself. Hollow dot = revived.</div>${dots(today())}</div>
-    <h2>Weight log (next target on the right)</h2>${logs || '<p class="sub">Log a workout and it shows here.</p>'}
-    ${begin ? `<h2>Starting weights</h2><details class="card"><summary class="row"><span class="name">Enter what you lift now</span><span class="sub">tap to open</span></summary><div class="sub" style="margin:6px 0">Once you log an exercise, it leaves this list.</div>${begin}</details>` : ''}
-    <h2>Photo AI (free)</h2><div class="card" id="ai">${gem() ? `<div class="row"><span>On. Google Gemini (${esc(gem().model)}${gem().api === 'ix' ? ', new way' : ''})</span><button class="chip" data-act="gemoff">Remove key</button></div>` : `<div class="sub">Reads meal photos inside Lift. 1. Open <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" style="color:var(--accent)">Google AI Studio</a> and sign in with Google. 2. Tap Create API key and copy it. 3. Paste it here and tap Save.</div>
-      <div class="row" style="margin-top:10px"><input id="gk" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste your key" aria-label="Gemini key"><button class="chip" data-act="gemsave">Save</button></div>${gemErr ? `<div class="down" style="font-size:14px;margin-top:8px">${esc(gemErr)}</div>` : ''}`}
-      <div class="sub" style="margin-top:8px">Free, with a daily limit. Google may use these photos and descriptions to improve its products. The key stays on this phone and is never in your backup.</div></div>
-    <h2>Widget</h2><div class="card"><div class="sub">Needs the free Scriptable app. 1. Tap Copy script. 2. In Scriptable: + at the top right, paste, name it Lift Streak, Done. 3. On your home screen: hold, Edit, Add Widget, Scriptable, small. Hold the widget, Edit Widget, choose Lift Streak. After that it updates itself.</div>
-      <div class="row" style="margin-top:10px"><button class="chip" data-act="copyw">Copy script</button>${S.widget ? '<button class="chip" data-act="wsend">Send now</button><button class="chip" data-act="woff">Turn off</button>' : ''}</div>
-      <div class="sub" style="margin-top:8px">${S.widget ? (S.sent ? 'On. Last sent ' + new Date(S.sent.t).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'}) + '.' : 'On. Nothing sent yet.') + (S.sendErr ? ' Last try failed: ' + esc(S.sendErr) + '.' : '') : 'Off.'} It sends only your streak, the days you trained and workout names, through ntfy.sh.</div></div>
-    <h2>Settings</h2><div class="card"><div class="row"><span>This is week ${R.abWeek(S, today())}</span><button class="chip" data-act="flip">Switch to ${R.abWeek(S, today()) === 'A' ? 'B' : 'A'}</button></div>
+    <div class="card"><div class="sub">Streak</div><div class="big">${st.n} <span style="font-size:22px">day${st.n === 1 ? '' : 's'}</span></div>
+      <div class="sub" style="margin:8px 0 12px">Best: ${st.best} · Revives left this month: ${st.left} of 4</div>${dots(today())}
+      <div class="sub">A missed day uses a revive by itself (hollow dot).</div></div>
+    ${sec('log', 'Exercise weights', logs ? (ups ? `<span class="up">▲ ${ups}</span>` : '') + (downs ? `<span class="down">▼ ${downs}</span>` : '') : 'None yet',
+      logs ? `<div class="sub" style="margin-top:6px">Next weight on the right. Tap an exercise for its history.</div>${logs}` : '<div class="sub" style="margin-top:6px">Log a workout and it shows here.</div>')}
+    ${begin.length ? sec('start', 'Starting weights', `${begin.length} left`, `<div class="sub" style="margin:6px 0">What you lift now. Once you log an exercise, it leaves this list.</div>${begin.map(e =>
+      `<label class="row" style="padding-top:8px;color:var(--text);font-size:15px"><span>${esc(e.name)}</span><input class="w-in" style="flex:none" type="number" step="any" inputmode="decimal" placeholder="${e.prog === 'speed' ? 'mph' : PLAN.unit}" data-start="${e.id}" value="${S.start[e.id] ?? ''}"></label>`).join('')}`) : ''}
+    ${sec('ai', 'Photo AI', g ? 'On' : 'Off', `${g ? `<div class="row" style="margin-top:8px"><span>Google Gemini (${esc(g.model)}${g.api === 'ix' ? ', new way' : ''})</span><button class="chip" data-act="gemoff">Remove key</button></div>`
+      : `<div class="sub" style="margin-top:6px">Reads meal photos inside Lift, free.</div><ol class="parts"><li>Open <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" style="color:var(--accent)">Google AI Studio</a> and sign in with Google.</li><li>Tap Create API key and copy it.</li><li>Paste it here and tap Save.</li></ol>
+      <div class="row"><input id="gk" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste your key" aria-label="Gemini key"><button class="chip" data-act="gemsave">Save</button></div>${gemErr ? `<div class="down" style="font-size:14px;margin-top:8px">${esc(gemErr)}</div>` : ''}`}
+      <div class="sub" style="margin-top:8px">Free, with a daily limit. Google may use these photos and descriptions to improve its products. The key stays on this phone and is never in your backup.</div>`)}
+    ${sec('wid', 'Widget', !S.widget ? 'Off' : S.sendErr ? '<span class="down">Not sending</span>' : 'On', `<div class="row" style="margin-top:8px;justify-content:flex-start"><button class="chip" data-act="copyw">Copy script</button>${S.widget ? '<button class="chip" data-act="wsend">Send now</button><button class="chip" data-act="woff">Turn off</button>' : ''}</div>
+      <div class="sub" style="margin-top:8px">${S.widget ? (S.sent ? 'Last sent ' + new Date(S.sent.t).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'}) + '.' : 'Nothing sent yet.') + (S.sendErr ? ' Last try failed: ' + esc(S.sendErr) + '.' : '') : ''}</div>
+      <div class="sub">To set it up, with the free Scriptable app:</div><ol class="parts"><li>Tap Copy script.</li><li>In Scriptable: + at the top right, paste, name it Lift Streak, Done.</li><li>On your home screen: hold, Edit, Add Widget, Scriptable, small.</li><li>Hold the widget, Edit Widget, choose Lift Streak.</li></ol>
+      <div class="sub">It sends only your streak, the days you trained and workout names, through ntfy.sh.</div>`)}
+    ${sec('set', 'Settings', `Week ${ab}`, `<div class="row" style="margin-top:8px"><span>This is week ${ab}</span><button class="chip" data-act="flip">Switch to ${ab === 'A' ? 'B' : 'A'}</button></div>
       <div class="row" style="margin-top:12px"><span>Backup</span><span><button class="chip" data-act="backup">Copy</button> <button class="chip" data-act="restore">Restore</button></span></div>
-      <div class="sub" style="margin-top:8px">Your data is only on this phone. Copy it now and then, and paste it in Notes.</div></div>`;
+      <div class="sub" style="margin-top:8px">Your data is only on this phone. Copy it now and then, and paste it in Notes.</div>`)}`;
 }
 
 // ----- wiring -----

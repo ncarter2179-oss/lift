@@ -65,7 +65,14 @@ nav svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stro
 .link{min-height:36px}
 .btn.ghost{background:transparent;border:1px solid var(--line);color:var(--text)}
 textarea{background:#101015;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px;font:inherit;width:100%}
-summary{list-style:none;cursor:pointer}summary::-webkit-details-marker{display:none}
+summary{list-style:none;cursor:pointer;-webkit-user-select:none;user-select:none}
+.sec{padding:0 14px}.sec>summary{min-height:56px}.sec[open]{padding-bottom:14px}
+.secr{display:flex;align-items:center;gap:8px;color:var(--dim);font-size:14px;white-space:nowrap}.secr b{color:var(--text);font-size:16px}
+.chev{width:8px;height:8px;border-right:2px solid var(--dim);border-bottom:2px solid var(--dim);transform:translateY(-2px) rotate(45deg);transition:transform .15s;flex:none;margin:0 3px}
+details[open]>summary .chev{transform:translateY(2px) rotate(-135deg)}
+.dayh{color:var(--dim);font-size:13px;font-weight:600;margin:16px 0 2px}
+.exrow{border-top:1px solid var(--line)}.exrow>summary{min-height:48px}.hist{padding:0 0 10px}.hist .row{padding:3px 0}
+summary::-webkit-details-marker{display:none}
 .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .res{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;min-height:48px;background:none;border:0;border-bottom:1px solid var(--line);color:var(--text);text-align:left;padding:10px 0}
 .res .sub{white-space:nowrap}
