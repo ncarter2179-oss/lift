@@ -35,13 +35,14 @@ function card(e, s) {
   const per = e.per ? ` / ${e.per}` : '';
   const amount = isRound(e) ? `${e.sets} rounds` : e.reps === 'fail' ? `${e.sets} × to failure` : isRun(e) ? `${e.reps} min` : `${e.sets} × ${x.goal}${u}${per}`;
   let aim = '';
-  if (e.prog === 'lb' || (e.prog === 'manual' && t.v != null)) aim = t.v == null ? 'first time: enter your weight' : `${t.v} ${PLAN.unit}`;
-  if (e.prog === 'speed') aim = t.v == null ? 'first time: enter your speed' : `${t.v} mph`;
+  if ((e.prog === 'lb' || e.prog === 'manual') && x.w == null && t.v == null && !e.parts) aim = 'first time: enter your weight';
+  if (e.prog === 'speed' && x.w == null && t.v == null) aim = 'first time: enter your speed';
   if (e.prog === 'max' && t.last) aim = `beat ${Math.max(...t.last.sets.map(v => v || 0))}${u}`;
-  const note = t.note ? ` · <span class="${t.note.startsWith('up') ? 'up' : 'down'}">${t.note}</span>` : '';
+  const note = ''; // the weight changes by itself in the box; no notes about it
   const hr = isRun(e) && S.me.age ? `<div class="target">Zone 2 is about ${Math.round((220 - S.me.age) * .6)}-${Math.round((220 - S.me.age) * .7)} bpm (estimate)</div>` : '';
-  const num = (k, v, ph, label) => `<input class="w-in" type="number" step="any" inputmode="decimal" value="${v ?? ''}" placeholder="${ph}" aria-label="${esc(e.name)} ${label}" data-in="${k}" data-id="${e.id}" ${off}>`;
-  const box = e.prog === 'lb' || (e.prog === 'manual' && !e.parts) ? num('w', x.w, PLAN.unit, 'weight') : e.prog === 'speed' ? num('w', x.w, 'mph', 'speed') : '';
+  const offW = editable(s) || s > today() ? '' : 'disabled'; // the weight box also works on days ahead
+  const num = (k, v, ph, label, dis = off) => `<input class="w-in" type="number" step="any" inputmode="decimal" value="${v ?? ''}" placeholder="${ph}" aria-label="${esc(e.name)} ${label}" data-in="${k}" data-id="${e.id}" ${dis}>`;
+  const box = e.prog === 'lb' || (e.prog === 'manual' && !e.parts) ? num('w', x.w, PLAN.unit, 'weight', offW) : e.prog === 'speed' ? num('w', x.w, 'mph', 'speed', offW) : '';
   let body;
   if (isRun(e)) body = `<div class="sets">${num('s0', x.sets[0], 'min', 'minutes')}${[['easy', 'Too easy'], ['zone', 'In zone 2'], ['hard', 'Too hard']].map(([k, l]) =>
     `<button class="set ${x.feel === k ? 'full' : ''}" data-act="feel" data-id="${e.id}" data-k="${k}" ${off}>${l}</button>`).join('')}</div>`;
@@ -55,14 +56,14 @@ function card(e, s) {
 }
 
 function dots(s) {
-  const mon = R.weekStart(s);
+  const mon = R.weekStart(s), rev = R.streak(S, today()).revived;
   return `<div class="week">${PLAN.days.map((d, i) => { const x = R.addDays(mon, i);
-    return `<button class="wd ${x === s ? 'sel' : ''} ${R.dayDone(S, x, today()) ? 'on' : ''}" data-act="day" data-d="${x}" aria-label="${fmt(x)}">${d.day[0]}<i></i></button>`; }).join('')}</div>`;
+    return `<button class="wd ${x === s ? 'sel' : ''} ${R.dayDone(S, x, today()) ? 'on' : rev.has(x) ? 'rev' : ''}" data-act="day" data-d="${x}" aria-label="${fmt(x)}">${d.day[0]}<i></i></button>`; }).join('')}</div>`;
 }
 
 function viewWork() {
   const s = date(), d = PLAN.days[R.dayIdx(s)], l = S.log[s];
-  const state = s === today() ? '' : s > today() ? 'Coming up. You can log it on the day.' : editable(s) ? 'Yesterday. You can still log it.' : 'This day is closed.';
+  const state = s === today() ? '' : s > today() ? 'Coming up. You can change a weight now and log the sets on the day.' : editable(s) ? 'Yesterday. You can still log it.' : 'This day is closed.';
   return `<header><div><div class="sub">${fmt(s)} · Week ${R.abWeek(S, s)}</div><h1>${esc(d.title)}</h1></div><div class="chip">🔥 ${R.streak(S, today()).n}</div></header>
     ${dots(s)}${state ? `<div class="banner">${state}</div>` : ''}${R.exOn(PLAN, S, s).map(e => card(e, s)).join('')}
     ${editable(s) ? l?.finished ? '<button class="btn done" data-act="reopen">Done. Tap to change it</button>' : '<button class="btn" data-act="finish">Finish workout</button>' : ''}
@@ -76,7 +77,7 @@ function finish() {
   if (need.length && warned !== s) { warned = s; return toast(`No ${need[0].prog === 'speed' ? 'speed' : 'weight'} entered for ${need.map(e => e.name).join(', ')}. Add it, or tap Finish again.`); }
   l.finished = true; save(); render();
   const ups = list.filter(e => R.grows(e) && R.done(l.ex[e.id])).map(e => [e, R.target(PLAN, S, e, R.addDays(s, 1))]).filter(([, t]) => t.note.startsWith('up'));
-  toast('Saved.' + ups.slice(0, 6).map(([e, t]) => `\n${e.name}: ${t.v}${e.prog === 'lb' ? ' ' + PLAN.unit : e.prog === 'speed' ? ' mph' : U[e.unit] || ''} next time`).join(''));
+  toast('Saved.');
 }
 
 // ----- widget: Lift sends the streak, the Scriptable widget picks it up -----
@@ -104,7 +105,7 @@ function weekly() {
   const c = R.calCheck(S, today());
   if (!c) return;
   S.calAdj = (S.calAdj || 0) + c.adj; S.adjAt = today(); S.check = {...c, date: today()};
-  if (c.adj) toast(`Your weight trend is ${c.rate > 0 ? '+' : ''}${c.rate} lb a week, so your goal moved ${c.adj > 0 ? '+' : ''}${c.adj} calories a day.`);
+  // no message: the new goal shows under Body weight
 }
 // ----- food -----
 function viewFood() {
@@ -395,7 +396,7 @@ function viewProg() {
   const begin = allEx().filter(e => (R.usesW(e) || (e.prog === 'manual' && !e.parts)) && !days.some(d => R.done(S.log[d].ex[e.id]) && S.log[d].ex[e.id].w != null))
     .map(e => `<label class="row" style="padding-top:8px;color:var(--text);font-size:15px"><span>${esc(e.name)}</span><input class="w-in" style="flex:none" type="number" step="any" inputmode="decimal" placeholder="${e.prog === 'speed' ? 'mph' : PLAN.unit}" data-start="${e.id}" value="${S.start[e.id] ?? ''}"></label>`).join('');
   return `<header><div><h1>Progress</h1></div></header>
-    <div class="card"><div class="sub">Streak</div><div class="big">${st.n} <span style="font-size:22px">day${st.n === 1 ? '' : 's'}</span></div><div class="sub" style="margin:8px 0 12px">Best: ${st.best}</div>${dots(today())}</div>
+    <div class="card"><div class="sub">Streak</div><div class="big">${st.n} <span style="font-size:22px">day${st.n === 1 ? '' : 's'}</span></div><div class="sub" style="margin:8px 0 12px">Best: ${st.best} · Revives left this month: ${st.left} of 4</div><div class="sub" style="margin:-6px 0 12px">A missed day uses one by itself. Hollow dot = revived.</div>${dots(today())}</div>
     <h2>Weight log (next target on the right)</h2>${logs || '<p class="sub">Log a workout and it shows here.</p>'}
     ${begin ? `<h2>Starting weights</h2><details class="card"><summary class="row"><span class="name">Enter what you lift now</span><span class="sub">tap to open</span></summary><div class="sub" style="margin:6px 0">Once you log an exercise, it leaves this list.</div>${begin}</details>` : ''}
     <h2>Photo AI (free)</h2><div class="card" id="ai">${gem() ? `<div class="row"><span>On. Google Gemini (${esc(gem().model)}${gem().api === 'ix' ? ', new way' : ''})</span><button class="chip" data-act="gemoff">Remove key</button></div>` : `<div class="sub">Reads meal photos inside Lift. 1. Open <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" style="color:var(--accent)">Google AI Studio</a> and sign in with Google. 2. Tap Create API key and copy it. 3. Paste it here and tap Save.</div>
@@ -491,9 +492,9 @@ document.addEventListener('change', ev => {
     const s2 = $('#psum'); if (s2) s2.textContent = ['cal', 'p'].map(k => picks.items.reduce((a, x) => a + Math.round((x[k] || 0) * x.qty), 0)).map((n, j) => n + (j ? ' g protein' : ' calories')).join(' · ');
     return; }
   if (t.dataset.start) { if (t.value === '') delete S.start[t.dataset.start]; else S.start[t.dataset.start] = +t.value; return save(); }
-  if (!k || !e || !editable(date())) return;
+  if (!k || !e || !(editable(date()) || (k === 'w' && date() > today()))) return;
   const x = entry(e, date()), v = t.value === '' ? null : +t.value;
-  if (k === 'w') { const aim = R.target(PLAN, S, e, date()).v; x.w = v; if (aim && v > aim * 1.5) toast(`That is a big jump from ${aim}. Check the number.`); }
+  if (k === 'w') { const aim = R.target(PLAN, S, e, date()).v; x.w = v; if (aim && v > aim * 2) toast(`${v} is more than double ${aim}. Check for a typo.`); }
   else if (k === 'txt') x.txt = t.value;
   else if (k === 'effort') x.effort = t.value;
   else x.sets[+k.slice(1)] = v;

@@ -53,14 +53,27 @@ const R = (() => {
 
   // A day counts once it is finished. A past day also counts if any set was logged.
   const dayDone = (S, d, today) => { const l = S.log[d]; return !!l && Object.values(l.ex).some(done) && (!!l.finished || d < today); };
+  // Streak = days in a row trained. Today never breaks it until it is over.
+  // Up to REVIVES missed days a month are covered by themselves, but only when they save the streak (a long break uses none).
+  const REVIVES = 4;
   function streak(S, today) {
-    let n = 0;
-    for (let d = dayDone(S, today, today) ? today : addDays(today, -1); dayDone(S, d, today); d = addDays(d, -1)) n++;
-    let best = 0, run = 0, prev = null;
-    for (const d of Object.keys(S.log).filter(d => dayDone(S, d, today)).sort()) {
-      run = prev && addDays(prev, 1) === d ? run + 1 : 1; best = Math.max(best, run); prev = d;
+    const done = Object.keys(S.log).filter(d => dayDone(S, d, today)).sort(), used = {}, revived = new Set(), mon = d => d.slice(0, 7);
+    const span = (a, b) => { const out = []; for (let g = addDays(a, 1); g < b; g = addDays(g, 1)) out.push(g); return out; };
+    const cover = gap => {
+      const need = {};
+      for (const g of gap) need[mon(g)] = (need[mon(g)] || 0) + 1;
+      if (!Object.keys(need).every(m => (used[m] || 0) + need[m] <= REVIVES)) return false;
+      for (const g of gap) { used[mon(g)] = (used[mon(g)] || 0) + 1; revived.add(g); }
+      return true;
+    };
+    let run = 0, best = 0, prev = null;
+    for (const d of done) {
+      if (prev) { const gap = span(prev, d); if (gap.length && !cover(gap)) run = 0; }
+      run++; best = Math.max(best, run); prev = d;
     }
-    return {n, best};
+    let through = prev || '';
+    if (prev) { const gap = span(prev, today); if (gap.length) { if (cover(gap)) through = addDays(today, -1); else { run = 0; through = ''; } } }
+    return {n: run, best, left: REVIVES - (used[mon(today)] || 0), through, revived};
   }
 
   // ----- food -----
@@ -182,9 +195,8 @@ const R = (() => {
   // What the home-screen widget needs: the streak, the last finished day and this week's dots.
   function widgetData(P, S, today) {
     const n = streak(S, today), mon = weekStart(today);
-    let last = '';
-    for (const d of Object.keys(S.log).filter(d => dayDone(S, d, today)).sort()) last = d;
-    return {n: n.n, best: n.best, last, mon, done: P.days.map((_, i) => dayDone(S, addDays(mon, i), today) ? 1 : 0).join(''), titles: P.days.map(d => d.title)};
+    // last = the last day the streak covers (trained or revived), so the widget keeps it alive
+    return {n: n.n, best: n.best, last: n.through, left: n.left, mon, done: P.days.map((_, i) => dayDone(S, addDays(mon, i), today) ? 1 : 0).join(''), titles: P.days.map(d => d.title)};
   }
   // Lines like "Chicken bowl | 650 | 45" from Claude -> {items, bad}. bad = lines that looked like food but could not be read.
   function parseFood(text) {
