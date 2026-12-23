@@ -24,6 +24,8 @@ const U = {sec: 's', min: ' min', reps: ''};
 // Looking ahead, days that have not happened yet are not missed days.
 const asOf = (e, s) => s <= today() ? s : R.done(S.log[today()]?.ex[e.id]) ? R.addDays(today(), 1) : today();
 const goalFor = (e, s) => R.target(PLAN, S, e, asOf(e, s));
+let noW = ''; // the exercise that was just asked for its weight
+const wUnit = e => ({speed: 'mph', tempo: 'sec'})[e.prog] || PLAN.unit;
 const swapOf = e => e.ab ? PLAN.days.flatMap(d => d.ex).find(o => o.slot === e.slot && o.ab !== e.ab) : null;
 function fresh(e, s) {
   const t = goalFor(e, s);
@@ -41,12 +43,13 @@ function card(e, s) {
   let aim = '';
   if ((e.prog === 'lb' || e.prog === 'manual') && x.w == null && t.v == null && !e.parts) aim = 'first time: enter your weight';
   if (e.prog === 'speed' && x.w == null && t.v == null) aim = 'first time: enter your speed';
+  if (e.prog === 'tempo') aim = 'seconds per rep';
   if (e.prog === 'max' && t.last) aim = `beat ${Math.max(...t.last.sets.map(v => v || 0))}${u}`;
   const note = ''; // the weight changes by itself in the box; no notes about it
   const hr = isRun(e) && S.me.age ? `<div class="target">Zone 2 is about ${Math.round((220 - S.me.age) * .6)}-${Math.round((220 - S.me.age) * .7)} bpm (estimate)</div>` : '';
   const offW = editable(s) || s > today() ? '' : 'disabled'; // the weight box also works on days ahead
   const num = (k, v, ph, label, dis = off) => `<input class="w-in" type="number" step="any" inputmode="decimal" value="${v ?? ''}" placeholder="${ph}" aria-label="${esc(e.name)} ${label}" data-in="${k}" data-id="${e.id}" ${dis}>`;
-  const box = e.prog === 'lb' || (e.prog === 'manual' && !e.parts) ? num('w', x.w, PLAN.unit, 'weight', offW) : e.prog === 'speed' ? num('w', x.w, 'mph', 'speed', offW) : '';
+  const box = e.prog === 'lb' || (e.prog === 'manual' && !e.parts) ? num('w', x.w, PLAN.unit, 'weight', offW) : e.prog === 'speed' ? num('w', x.w, 'mph', 'speed', offW) : e.prog === 'tempo' ? num('w', x.w, 'sec', 'seconds per rep', offW) : '';
   let body;
   if (isRun(e)) body = `<div class="sets">${num('s0', x.sets[0], 'min', 'minutes')}${[['easy', 'Too easy'], ['zone', 'In zone 2'], ['hard', 'Too hard']].map(([k, l]) =>
     `<button class="set ${x.feel === k ? 'full' : ''}" data-act="feel" data-id="${e.id}" data-k="${k}" ${off}>${l}</button>`).join('')}</div>`;
@@ -54,7 +57,11 @@ function card(e, s) {
   else body = `<div class="sets">${x.sets.map((v, i) => `<button class="set ${v == null ? '' : v >= x.goal ? 'full' : 'part'}" data-act="set" data-id="${e.id}" data-i="${i}" aria-label="${esc(e.name)} set ${i + 1}" ${off}>${isRound(e) ? 'R' + (i + 1) : (v ?? x.goal) + u}</button>`).join('')}</div>`;
   const effort = e.prog === 'effort' ? `<label style="margin-top:10px">How hard, 1 to 10<select data-in="effort" data-id="${e.id}" ${off}><option value=""></option>${[...Array(10)].map((_, i) => `<option ${+x.effort === i + 1 ? 'selected' : ''}>${i + 1}</option>`).join('')}</select></label>` : '';
   const parts = e.parts ? `<ul class="parts">${e.parts.map(p => `<li>${esc(p)}</li>`).join('')}</ul><input data-in="txt" data-id="${e.id}" value="${esc(x.txt || '')}" placeholder="Weights used (optional)" aria-label="${esc(e.name)} weights" ${off}>` : '';
-  const links = off ? '' : `<div class="row" style="justify-content:flex-end;margin-top:4px">${R.done(x) ? `<button class="link" data-act="clear" data-id="${e.id}">Clear</button>` : ''}${isRun(e) || e.reps === 'fail' ? '' : `<button class="link" data-act="all" data-id="${e.id}">All done</button>`}</div>`;
+  const links = off ? '' : `<div class="row" style="justify-content:flex-end;margin-top:4px">${R.done(x) ? `<button class="link" data-act="clear" data-id="${e.id}">Clear</button>` : ''}<button class="chip" style="min-height:44px;padding:0 18px" data-act="all" data-id="${e.id}">All done</button></div>`;
+  if (x.shut && !off && R.done(x)) { // closed with All done: one line, only the sets that were tapped count
+    const n = x.sets.filter(v => v != null).length;
+    return `<div class="card shut"><div class="row"><div><div class="name"><span class="up">✓</span> ${esc(e.name)}</div><div class="target">${isRun(e) ? `${x.sets[0]} min` : `${n} of ${e.sets} ${isRound(e) ? 'rounds' : 'sets'}`}${x.w != null ? ` · ${x.w} ${wUnit(e)}` : ''}</div></div><button class="link" data-act="unshut" data-id="${e.id}">Change</button></div></div>`;
+  }
   return `<div class="card"><div class="row"><div><div class="name">${esc(e.name)}</div>${swap ? `<div class="swap">Week ${e.ab}. In week ${swap.ab}: ${esc(swap.name)}</div>` : ''}
     <div class="target">${amount}${aim ? ' · ' + aim : ''}${note}</div>${e.cue ? `<div class="target">${esc(e.cue)}</div>` : ''}${hr}</div>${box}</div>${parts}${body}${effort}${links}</div>`;
 }
@@ -76,7 +83,7 @@ function viewWork() {
     <div class="row wknav"><button data-act="wk" data-n="-7" aria-label="Week before"><i class="chev l"></i></button><span>${label} · <b>Week ${R.abWeek(S, s)}</b><small>${range(R.weekStart(s))}</small></span><button data-act="wk" data-n="7" aria-label="Week after"><i class="chev r"></i></button></div>
     ${dots(s)}${state ? `<div class="banner">${state}</div>` : ''}${R.exOn(PLAN, S, s).map(e => card(e, s)).join('')}
     ${editable(s) ? l?.finished ? '<button class="btn done" data-act="reopen">Done. Tap to change it</button>' : '<button class="btn" data-act="finish">Finish workout</button>' : ''}
-    <p class="sub" style="text-align:center">Tap a set when you finish it. Tap again if you got fewer reps.</p>`;
+    <p class="sub" style="text-align:center">Tap each set when you finish it, again for fewer reps. Then tap All done. Sets you do not tap count as not done.</p>`;
 }
 
 function finish() {
@@ -430,20 +437,20 @@ document.addEventListener('toggle', ev => { const k = ev.target.dataset?.sec; if
 
 function viewProg() {
   const st = R.streak(S, today()), days = Object.keys(S.log).filter(d => Object.values(S.log[d].ex).some(R.done)).sort().reverse();
-  const show = (e, x) => (x.w != null ? `${x.w} ${e.prog === 'speed' ? 'mph' : PLAN.unit} · ` : '') + x.sets.map(v => v ?? '-').join(', ') + (x.feel ? ` · ${{easy: 'too easy', zone: 'in zone 2', hard: 'too hard'}[x.feel]}` : '') + (x.effort ? ` · effort ${x.effort}` : '');
+  const show = (e, x) => (x.w != null ? `${x.w} ${wUnit(e)} · ` : '') + x.sets.map(v => v ?? '-').join(', ') + (x.feel ? ` · ${{easy: 'too easy', zone: 'in zone 2', hard: 'too hard'}[x.feel]}` : '') + (x.effort ? ` · effort ${x.effort}` : '');
   let ups = 0, downs = 0;
   const exRow = e => {
     const ds = days.filter(d => R.done(S.log[d].ex[e.id]));
     if (!ds.length) return '';
     const t = goalFor(e, R.addDays(today(), 1)), up = t.note.startsWith('up'), down = !up && !!t.note, k = 'ex-' + e.id;
     if (up) ups++; if (down) downs++;
-    const next = R.grows(e) && t.v != null ? `${t.v}${e.prog === 'lb' ? ' ' + PLAN.unit : e.prog === 'speed' ? ' mph' : U[e.unit] || ''}` : '';
+    const next = R.grows(e) && t.v != null ? `${t.v}${R.usesW(e) ? ' ' + wUnit(e) : U[e.unit] || ''}` : '';
     return `<details class="exrow" data-sec="${k}" ${openSecs.has(k) ? 'open' : ''}><summary class="row"><span>${esc(e.name)}</span><span class="secr"><b>${next}</b>${up ? '<span class="up">▲</span>' : down ? '<span class="down">▼</span>' : ''}<i class="chev"></i></span></summary>
       <div class="hist">${ds.slice(0, 26).map(d => `<div class="row target"><span>${fmt(d)}</span><span>${esc(show(e, S.log[d].ex[e.id]))}</span></div>`).join('')}</div></details>`;
   };
   const seen = new Set();
   const logs = PLAN.days.map(d => { const rows = d.ex.filter(e => !seen.has(e.id) && seen.add(e.id)).map(exRow).join(''); return rows ? `<div class="dayh">${d.day} · ${esc(d.title)}</div>${rows}` : ''; }).join('');
-  const begin = allEx().filter(e => (R.usesW(e) || (e.prog === 'manual' && !e.parts)) && !days.some(d => R.done(S.log[d].ex[e.id]) && S.log[d].ex[e.id].w != null));
+  const begin = allEx().filter(e => e.prog !== 'tempo' && (R.usesW(e) || (e.prog === 'manual' && !e.parts)) && !days.some(d => R.done(S.log[d].ex[e.id]) && S.log[d].ex[e.id].w != null));
   const g = gem(), ab = R.abWeek(S, today());
   return `<header><div><h1>Progress</h1></div></header>
     <div class="card"><div class="sub">Streak</div><div class="big">${st.n} <span style="font-size:22px">day${st.n === 1 ? '' : 's'}</span></div>
@@ -486,8 +493,14 @@ document.addEventListener('click', ev => {
   if (e && !editable(s)) return;
   if (a === 'set') { const x = entry(e, s), v = x.sets[i], st = e.prog === 'sec' ? 5 : 1;
     x.sets[i] = v == null ? x.goal : !countsDown(e) || v - st <= 0 ? null : v - st; }
-  if (a === 'all') { const x = entry(e, s); x.sets = x.sets.map(v => v ?? x.goal); }
-  if (a === 'clear') { const x = entry(e, s); x.sets = x.sets.map(() => null); x.feel = ''; x.effort = ''; prune(s, e.id); }
+  if (a === 'all') { // closes the exercise; sets you did not tap stay not done
+    const x = peek(e, s);
+    if (!R.done(x)) return toast(isRun(e) ? 'Add your minutes first.' : e.reps === 'fail' ? 'Type what you got in each set first.' : `Tap each ${isRound(e) ? 'round' : 'set'} you did first.`);
+    if (R.usesW(e) && x.w == null && noW !== e.id + s) { noW = e.id + s; return toast(`Add the ${e.prog === 'speed' ? 'speed' : 'weight'} you used, or tap All done again.`); }
+    entry(e, s).shut = true;
+  }
+  if (a === 'unshut') entry(e, s).shut = false;
+  if (a === 'clear') { const x = entry(e, s); x.sets = x.sets.map(() => null); x.feel = ''; x.effort = ''; x.shut = false; prune(s, e.id); }
   if (a === 'feel') { const x = entry(e, s); x.feel = x.feel === b.dataset.k ? '' : b.dataset.k; if (x.sets[0] == null) x.sets[0] = e.reps; }
   if (a === 'look') { sub = 'look'; found = null; scrollTo(0, 0); return render(); }
   if (a === 'lookx') { sub = ''; scrollTo(0, 0); return render(); }

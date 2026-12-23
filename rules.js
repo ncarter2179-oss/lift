@@ -13,8 +13,8 @@ const R = (() => {
   const abWeek = (S, s) => (Math.abs(daysBetween(S.anchor, weekStart(s)) / 7) + (S.flip ? 1 : 0)) % 2 ? 'B' : 'A';
   const exOn = (P, S, s) => P.days[dayIdx(s)].ex.filter(e => !e.ab || e.ab === abWeek(S, s));
   const done = x => !!x && x.sets.some(v => v != null);
-  const grows = e => ['lb', 'sec', 'reps', 'speed'].includes(e.prog);
-  const usesW = e => e.prog === 'lb' || e.prog === 'speed';
+  const grows = e => ['lb', 'sec', 'reps', 'speed', 'tempo'].includes(e.prog);
+  const usesW = e => ['lb', 'speed', 'tempo'].includes(e.prog); // x.w = lb, mph or seconds per rep
   const baseGoal = e => typeof e.reps === 'number' ? e.reps : 1;
   const valueOf = (e, x) => usesW(e) ? x.w : x.goal;
 
@@ -34,13 +34,14 @@ const R = (() => {
       return {v: last?.w ?? S.start?.[e.id] ?? null, note: '', txt: last ? last.txt || '' : '', last};
     }
     const real = days.filter(d => valueOf(e, S.log[d].ex[e.id]) != null);
-    if (!real.length) return {v: usesW(e) ? S.start?.[e.id] ?? null : baseGoal(e), note: ''};
+    if (!real.length) return {v: usesW(e) ? S.start?.[e.id] ?? e.start ?? null : baseGoal(e), note: ''};
     const lastDay = real[real.length - 1], x = S.log[lastDay].ex[e.id];
     let v = valueOf(e, x), note = '';
     if (e.unit === 'min') { // the run: what it felt like decides
       if (x.feel === 'easy') { v += e.step; note = `up ${e.step}`; }
       if (x.feel === 'hard') { v -= e.step; note = `down ${e.step}`; }
-    } else if (x.sets.every(n => n != null && n >= x.goal)) { v += e.step; note = `up ${e.step}`; }
+    } else if (x.sets.every(n => n != null && n >= (e.need || x.goal)) && !(e.prog === 'lb' && baseGoal(e) > x.goal) && !(e.max && v >= e.max)) { v += e.step; note = `up ${e.step}`; }
+    // (when the plan asks for more reps than last time, the weight waits one time)
     const m = missed(P, S, e.id, lastDay, s);
     if (m >= 2) {
       const best = Math.max(...real.map(d => valueOf(e, S.log[d].ex[e.id])));

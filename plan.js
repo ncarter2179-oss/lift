@@ -2,7 +2,8 @@
 // x(id, name, sets, reps, options). Same id on two days = one shared record.
 // options: unit 'sec' | 'min' | 'm' (default reps), per 'leg' | 'arm' | 'side' | 'direction', cue, ab 'A' | 'B' (slot = the pair),
 //   parts (a circuit: sets = rounds),
-//   prog: 'lb' add `step` lb | 'reps' add reps | 'sec' add seconds | 'max' beat last time (to failure)
+//   prog: 'tempo' the weight stays, seconds per rep go up by `step` to `max` once every set has `need` reps (starts at `start`)
+//       | 'lb' add `step` lb | 'reps' add reps | 'sec' add seconds | 'max' beat last time (to failure)
 //       | 'effort' reps and weight stay, log how hard/fast 1-10 (explosive work) | 'speed' change mph | 'manual' weight/level changes only when the owner changes it | 'none' mobility, just tick off
 //   small: true = small lift. Every weight goes up 5 lb (the owner has no 2.5 lb jumps). drop = taken off per missed day after the first (default: step).
 // reps 'fail' = to failure. No start weights were sent: the first logged weight becomes the start.
@@ -17,7 +18,7 @@ const PLAN = {
   days: [
     {day: 'Mon', min: 60, met: 4.5, title: 'Lower body strength & power', ex: [
       x('rdl', 'Barbell RDL', 5, 3, {drop: 10}),
-      x('squat', 'Barbell back squat', 4, 5, {cue: '3-sec bottom pause on last rep', drop: 10}),
+      x('squat', 'Barbell back squat', 4, 6, {cue: '3-sec bottom pause on last rep', drop: 10}),
       x('hipthrust', 'Barbell hip thrusts', 3, 8, {cue: '10-sec iso squeeze on last rep', drop: 10}),
       x('wallsit', '1-legged wall sit', 2, 45, {unit: 'sec', per: 'leg', prog: 'sec', step: 5}),
       x('calf', 'Standing calf raises', 3, 12, {cue: '10-sec iso hold on last rep'}),
@@ -25,14 +26,14 @@ const PLAN = {
       x('core1', 'Core power', 2, 'round', {prog: 'manual', parts: ['Med ball slams x10', 'Wall slams x10/side', 'Side slams x10/side']}),
     ]},
     {day: 'Tue', min: 60, met: 4.5, title: 'Upper body strength', ex: [
-      x('bench', 'Flat barbell bench press', 4, 6, {cue: '5-sec iso hold on last rep'}),
+      x('bench', 'Flat barbell bench press', 4, 6),
       x('row', 'Bent-over barbell row', 4, 6),
       x('pullup', 'Weighted pull-ups', 3, 6, {cue: '5-sec hold at the top on last rep'}),
       x('ohp', 'Standing overhead barbell press', 3, 8),
-      x('bbcurl', 'Standing barbell curls', 4, 6, small),
-      x('triext', 'DB lying triceps ext', 3, 10, {ab: 'A', slot: 'tri', ...small}),
-      x('dips', 'Weighted dips', 4, 6, {ab: 'B', slot: 'tri'}),
-      x('revcurl', 'Barbell reverse curls', 3, 12, {ab: 'A', slot: 'forearm2', ...small}),
+      x('bbcurl', 'Standing barbell curls', 3, 8, small),
+      x('triext', 'DB lying triceps ext', 3, 8, {ab: 'A', slot: 'tri', ...small}),
+      x('dips', 'Weighted dips', 3, 8, {ab: 'B', slot: 'tri'}),
+      x('revcurl', 'Barbell reverse curls', 3, 8, {ab: 'A', slot: 'forearm2', ...small}),
       x('wristcurl', 'DB wrist curls', 3, 15, {ab: 'B', slot: 'forearm2', ...small}),
       x('core2', 'Core circuit', 2, 'round', {prog: 'manual', parts: ['Cable crunches x10', 'Weighted situps x10', 'Leg raises x10']}),
     ]},
@@ -50,7 +51,7 @@ const PLAN = {
     ]},
     {day: 'Fri', min: 70, met: 4.5, title: 'Upper body endurance & detail', ex: [
       x('incline', 'Incline DB bench press', 3, 12, {ab: 'A', slot: 'chest5'}),
-      x('wpushup', 'Weighted push-ups (45)', 3, 'fail', {ab: 'B', slot: 'chest5', cue: '10-sec tempo', prog: 'max'}),
+      x('wpushup', 'Tempo push-ups (45 lb plate)', 3, 'fail', {ab: 'B', slot: 'chest5', prog: 'tempo', start: 10, step: 1, max: 15, need: 8, cue: 'Half the seconds down, half up. Get 8 or more reps in every set and it slows down 1 second next time'}),
       x('renegade', 'Renegade rows', 3, 12, {per: 'arm'}),
       x('pulldown', 'Single-arm lat pulldowns', 3, 15, {per: 'arm'}),
       x('dbpress', 'DB shoulder press', 3, 12, {ab: 'A', slot: 'delt5', per: 'arm'}),
