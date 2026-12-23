@@ -21,8 +21,12 @@ const isRun = e => e.unit === 'min';
 const isRound = e => e.reps === 'round';
 const countsDown = e => ['lb', 'sec', 'reps'].includes(e.prog); // tap again = fewer reps; the others just tick on and off
 const U = {sec: 's', min: ' min', reps: ''};
+// Looking ahead, days that have not happened yet are not missed days.
+const asOf = (e, s) => s <= today() ? s : R.done(S.log[today()]?.ex[e.id]) ? R.addDays(today(), 1) : today();
+const goalFor = (e, s) => R.target(PLAN, S, e, asOf(e, s));
+const swapOf = e => e.ab ? PLAN.days.flatMap(d => d.ex).find(o => o.slot === e.slot && o.ab !== e.ab) : null;
 function fresh(e, s) {
-  const t = R.target(PLAN, S, e, s);
+  const t = goalFor(e, s);
   return {w: t.v != null && (R.usesW(e) || e.prog === 'manual') ? t.v : null,
     goal: e.prog === 'sec' || e.prog === 'reps' ? t.v : R.baseGoal(e),
     sets: Array(e.sets).fill(null), feel: '', effort: '', txt: t.txt || ''};
@@ -31,7 +35,7 @@ const peek = (e, s) => S.log[s]?.ex[e.id] || fresh(e, s);
 function entry(e, s) { const l = S.log[s] ||= {ex: {}}; return l.ex[e.id] ||= fresh(e, s); }
 
 function card(e, s) {
-  const x = peek(e, s), t = R.target(PLAN, S, e, s), off = editable(s) ? '' : 'disabled', u = U[e.unit] ?? '';
+  const x = peek(e, s), t = goalFor(e, s), swap = swapOf(e), off = editable(s) ? '' : 'disabled', u = U[e.unit] ?? '';
   const per = e.per ? ` / ${e.per}` : '';
   const amount = isRound(e) ? `${e.sets} rounds` : e.reps === 'fail' ? `${e.sets} × to failure` : isRun(e) ? `${e.reps} min` : `${e.sets} × ${x.goal}${u}${per}`;
   let aim = '';
@@ -51,7 +55,7 @@ function card(e, s) {
   const effort = e.prog === 'effort' ? `<label style="margin-top:10px">How hard, 1 to 10<select data-in="effort" data-id="${e.id}" ${off}><option value=""></option>${[...Array(10)].map((_, i) => `<option ${+x.effort === i + 1 ? 'selected' : ''}>${i + 1}</option>`).join('')}</select></label>` : '';
   const parts = e.parts ? `<ul class="parts">${e.parts.map(p => `<li>${esc(p)}</li>`).join('')}</ul><input data-in="txt" data-id="${e.id}" value="${esc(x.txt || '')}" placeholder="Weights used (optional)" aria-label="${esc(e.name)} weights" ${off}>` : '';
   const links = off ? '' : `<div class="row" style="justify-content:flex-end;margin-top:4px">${R.done(x) ? `<button class="link" data-act="clear" data-id="${e.id}">Clear</button>` : ''}${isRun(e) || e.reps === 'fail' ? '' : `<button class="link" data-act="all" data-id="${e.id}">All done</button>`}</div>`;
-  return `<div class="card"><div class="row"><div><div class="name">${esc(e.name)}${e.ab ? ` <span class="sub">${e.ab}</span>` : ''}</div>
+  return `<div class="card"><div class="row"><div><div class="name">${esc(e.name)}</div>${swap ? `<div class="swap">Week ${e.ab}. In week ${swap.ab}: ${esc(swap.name)}</div>` : ''}
     <div class="target">${amount}${aim ? ' · ' + aim : ''}${note}</div>${e.cue ? `<div class="target">${esc(e.cue)}</div>` : ''}${hr}</div>${box}</div>${parts}${body}${effort}${links}</div>`;
 }
 
@@ -64,7 +68,10 @@ function dots(s) {
 function viewWork() {
   const s = date(), d = PLAN.days[R.dayIdx(s)], l = S.log[s];
   const state = s === today() ? '' : s > today() ? 'Coming up. You can change a weight now and log the sets on the day.' : editable(s) ? 'Yesterday. You can still log it.' : 'This day is closed.';
-  return `<header><div><div class="sub">${fmt(s)} · Week ${R.abWeek(S, s)}</div><h1>${esc(d.title)}</h1></div><div class="chip">🔥 ${R.streak(S, today()).n}</div></header>
+  const wk = R.daysBetween(R.weekStart(today()), R.weekStart(s)) / 7;
+  const label = wk === 0 ? 'This week' : wk === 1 ? 'Next week' : wk === -1 ? 'Last week' : wk > 0 ? `In ${wk} weeks` : `${-wk} weeks ago`;
+  return `<header><div><div class="sub">${fmt(s)}</div><h1>${esc(d.title)}</h1></div><div class="chip">🔥 ${R.streak(S, today()).n}</div></header>
+    <div class="row wknav"><button data-act="wk" data-n="-7" aria-label="Week before"><i class="chev l"></i></button><span>${label} · <b>Week ${R.abWeek(S, s)}</b></span><button data-act="wk" data-n="7" aria-label="Week after"><i class="chev r"></i></button></div>
     ${dots(s)}${state ? `<div class="banner">${state}</div>` : ''}${R.exOn(PLAN, S, s).map(e => card(e, s)).join('')}
     ${editable(s) ? l?.finished ? '<button class="btn done" data-act="reopen">Done. Tap to change it</button>' : '<button class="btn" data-act="finish">Finish workout</button>' : ''}
     <p class="sub" style="text-align:center">Tap a set when you finish it. Tap again if you got fewer reps.</p>`;
@@ -76,7 +83,6 @@ function finish() {
   const need = list.filter(e => R.usesW(e) && R.done(l.ex[e.id]) && l.ex[e.id].w == null);
   if (need.length && warned !== s) { warned = s; return toast(`No ${need[0].prog === 'speed' ? 'speed' : 'weight'} entered for ${need.map(e => e.name).join(', ')}. Add it, or tap Finish again.`); }
   l.finished = true; save(); render();
-  const ups = list.filter(e => R.grows(e) && R.done(l.ex[e.id])).map(e => [e, R.target(PLAN, S, e, R.addDays(s, 1))]).filter(([, t]) => t.note.startsWith('up'));
   toast('Saved.');
 }
 
@@ -397,7 +403,7 @@ function viewProg() {
   const exRow = e => {
     const ds = days.filter(d => R.done(S.log[d].ex[e.id]));
     if (!ds.length) return '';
-    const t = R.target(PLAN, S, e, R.addDays(today(), 1)), up = t.note.startsWith('up'), down = !up && !!t.note, k = 'ex-' + e.id;
+    const t = goalFor(e, R.addDays(today(), 1)), up = t.note.startsWith('up'), down = !up && !!t.note, k = 'ex-' + e.id;
     if (up) ups++; if (down) downs++;
     const next = R.grows(e) && t.v != null ? `${t.v}${e.prog === 'lb' ? ' ' + PLAN.unit : e.prog === 'speed' ? ' mph' : U[e.unit] || ''}` : '';
     return `<details class="exrow" data-sec="${k}" ${openSecs.has(k) ? 'open' : ''}><summary class="row"><span>${esc(e.name)}</span><span class="secr"><b>${next}</b>${up ? '<span class="up">▲</span>' : down ? '<span class="down">▼</span>' : ''}<i class="chev"></i></span></summary>
@@ -441,6 +447,7 @@ document.addEventListener('click', ev => {
   const b = ev.target.closest('[data-act]'); if (!b) return;
   const a = b.dataset.act, e = byId(b.dataset.id), i = +b.dataset.i, s = date();
   if (a === 'tab') { closeScan(); sub = ''; tab = b.dataset.tab; day = null; scrollTo(0, 0); return render(); }
+  if (a === 'wk') { day = R.addDays(date(), +b.dataset.n); if (day === today()) day = null; return render(); }
   if (a === 'day') { day = b.dataset.d; tab = 'work'; scrollTo(0, 0); return render(); }
   if (a === 'finish') return finish();
   if (a === 'reopen') S.log[s].finished = false;
@@ -512,7 +519,8 @@ document.addEventListener('change', ev => {
   if (t.dataset.start) { if (t.value === '') delete S.start[t.dataset.start]; else S.start[t.dataset.start] = +t.value; return save(); }
   if (!k || !e || !(editable(date()) || (k === 'w' && date() > today()))) return;
   const x = entry(e, date()), v = t.value === '' ? null : +t.value;
-  if (k === 'w') { const aim = R.target(PLAN, S, e, date()).v; x.w = v; if (aim && v > aim * 2) toast(`${v} is more than double ${aim}. Check for a typo.`); }
+  if (k === 'w' && v == null && !R.done(x)) { prune(date(), e.id); save(); return render(); } // an emptied box goes back to the automatic weight
+  if (k === 'w') { const aim = goalFor(e, date()).v; x.w = v; if (aim && v > aim * 2) toast(`${v} is more than double ${aim}. Check for a typo.`); }
   else if (k === 'txt') x.txt = t.value;
   else if (k === 'effort') x.effort = t.value;
   else x.sets[+k.slice(1)] = v;
