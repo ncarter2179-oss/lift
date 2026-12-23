@@ -77,34 +77,91 @@ const R = (() => {
   }
 
   // ----- food -----
-  const weightNow = (S, today) => {
-    const v = S.body.filter(b => b.date > addDays(today, -7)).map(b => b.lb);
+  // Goal = resting + daily life + training really done + trim or build + what the scale has taught us.
+  const LIFE = {sit: 1.3, some: 1.4, feet: 1.55}; // daily life without workouts, as a multiple of resting
+  const KEEP = 0.72; // the body makes up for about 28% of training calories by burning less elsewhere (Careau 2021)
+  const ten = v => Math.round(v / 10) * 10 || 0;
+  const byDate = (a, b) => a.date < b.date ? -1 : 1;
+  const weightNow = (S, day) => {
+    const b = S.body.filter(x => x.date <= day && +x.lb > 0).sort(byDate), v = b.filter(x => x.date > addDays(day, -7)).map(x => +x.lb);
     if (v.length) return v.reduce((a, c) => a + c) / v.length;
-    return S.body.length ? S.body[S.body.length - 1].lb : +S.me.lb || 0;
+    return +(b[b.length - 1] || S.body[0] || S.me).lb || 0;
   };
-  const mode = (me, lb) => me.hi && lb > me.hi ? 'trim' : me.lo && lb < me.lo ? 'build' : 'hold';
-  function calGoal(S, today) {
-    const m = S.me, lb = weightNow(S, today);
-    if (!m.age || !m.ft || !lb || !m.sex) return null;
-    const bmr = 10 * lb * 0.4536 + 6.25 * (m.ft * 12 + (+m.inch || 0)) * 2.54 - 5 * m.age + (m.sex === 'f' ? -161 : 5); // Mifflin-St Jeor
-    const md = mode(m, lb);
-    const trim = m.pace === 'steady' ? -500 : -250; // about 1 lb or 1/2 lb a week
-    const cal = Math.max(bmr * 1.2, bmr * 1.55 + {trim, hold: 0, build: 250}[md] + S.calAdj); // never below resting needs, given the training
-    return {mode: md, cal: Math.round(cal / 10) * 10, protein: Math.round(lb * 0.9 / 5) * 5};
+  const resting = (m, lb) => 10 * lb * 0.4536 + 6.25 * (m.ft * 12 + (+m.inch || 0)) * 2.54 - 5 * m.age + (m.sex === 'f' ? -161 : 5); // Mifflin-St Jeor
+  // Trim (or build) until a little inside the range, so the goal does not jump back and forth at its edge.
+  function phase(me, lb, prev) {
+    const room = me.lo && me.hi ? Math.min(2, (me.hi - me.lo) / 3) : 2;
+    if (me.hi && lb > me.hi - (prev === 'trim' ? room : 0)) return 'trim';
+    if (me.lo && lb < me.lo + (prev === 'build' ? room : 0)) return 'build';
+    return 'hold';
   }
-  // Every week: how fast is weight really moving (best-fit line through the last 14 days of weigh-ins),
-  // against the aim for the goal? About 500 calories a day = 1 lb a week, so the goal moves by the gap, at most 250 a week.
-  function calCheck(S, today) {
+  // Calories a day's workout adds. P.days has minutes and effort (MET); the run uses its own speed and minutes.
+  function dayShare(P, S, d) {
+    const l = S.log[d], all = exOn(P, S, d).length;
+    return l && all ? Math.min(1, Object.values(l.ex).reduce((a, x) => a + (x.sets.length ? x.sets.filter(v => v != null).length / x.sets.length : 0), 0) / all) : 0;
+  }
+  function trainBurn(P, S, d, lb, planned) {
+    const day = P.days[dayIdx(d)], kg = lb * 0.4536, run = exOn(P, S, d).find(e => e.unit === 'min');
+    if (!run) return (day.met - 1) * kg * day.min / 60 * (planned ? 1 : dayShare(P, S, d)) * KEEP;
+    const x = S.log[d] && S.log[d].ex[run.id];
+    if (!planned && !done(x)) return 0;
+    const mph = Math.min(12, (!planned && x.w) || target(P, S, run, d).v || 5.5), min = Math.min(240, planned ? run.reps : x.sets[0] || 0);
+    return (mph >= 4.5 ? 0.9 : 0.55) * kg * mph * 1.609 * min / 60 * KEEP;
+  }
+  const firstLog = S => Object.keys(S.log).filter(d => Object.values(S.log[d].ex).some(done)).sort()[0];
+  function trainAvg(P, S, from, n, lb) { // average of n days starting at `from`; days before the first log count as planned
+    const first = firstLog(S);
+    let t = 0;
+    for (let i = 0; i < n; i++) { const d = addDays(from, i); t += trainBurn(P, S, d, lb, !first || d < first); }
+    return t / n;
+  }
+  function calGoal(P, S, day, now = day) {
+    const m = S.me, lb = weightNow(S, day);
+    if (!m.age || !m.ft || !lb || !m.sex) return null;
+    const bmr = resting(m, lb), md = phase(m, lb, S.phase), l = S.log[day], avg = trainAvg(P, S, addDays(day, -7), 7, lb), first = firstLog(S);
+    // Half from the last 7 days, half from today's own workout as its sets are logged: bigger days get more, skipped ones less.
+    const full = trainBurn(P, S, day, lb, true), own = !first || day < first ? full : trainBurn(P, S, day, lb, false);
+    const parts = {rest: ten(bmr), life: ten(bmr * ((LIFE[m.life] || LIFE.some) - 1)), train: ten(avg), day: ten((own - avg) / 2),
+      aim: {trim: m.pace === 'steady' ? -500 : -250, hold: 0, build: 250}[md], learned: ten(S.calAdj || 0)};
+    const all = Object.values(parts).reduce((a, c) => a + c, 0), floor = ten(bmr * 1.2); // never below this, given the training
+    const cal = Math.max(floor, all), after = Math.max(floor, all + ten((full - own) / 2)); // after = once today's workout is done
+    return {mode: md, cal, ...(day === now && !(l && l.finished) && after > cal ? {after} : {}), floor, low: all < floor, protein: Math.round(lb * 0.9 / 5) * 5, parts};
+  }
+  const eaten = (S, d) => (S.food[d] || []).reduce((a, f) => a + (+f.cal || 0), 0);
+  function trend(S, from, to) { // weight change in lb a week (best-fit line), and how unsure it is
+    const p = S.body.filter(b => b.date >= from && b.date <= to && +b.lb > 0).sort(byDate).map(b => ({d: b.date, x: daysBetween(from, b.date), y: +b.lb})), n = p.length;
+    if (n < 4 || p[n - 1].x - p[0].x < 7) return null;
+    const mx = p.reduce((a, q) => a + q.x, 0) / n, my = p.reduce((a, q) => a + q.y, 0) / n, sxx = p.reduce((a, q) => a + (q.x - mx) ** 2, 0);
+    const k = p.reduce((a, q) => a + (q.x - mx) * (q.y - my), 0) / sxx, sse = p.reduce((a, q) => a + (q.y - my - k * (q.x - mx)) ** 2, 0);
+    return {rate: k * 7, se: Math.max(0.8, Math.sqrt(sse / (n - 2))) / Math.sqrt(sxx) * 7, lb: my, n, from: p[0].d, to: p[n - 1].d};
+  }
+  // Once a week, learn from the scale. 1 lb a week = about 500 calories a day.
+  // With enough food logged: what you logged minus what your weight did = what you really burn, in your own log's numbers.
+  // So if photos or guesses run low or high, the goal shifts to match. Without it: the scale against the aim.
+  // Few or jumpy weigh-ins count for less. At most 250 a week and 750 in all.
+  function calCheck(P, S, today) {
     if (S.adjAt && daysBetween(S.adjAt, today) < 7) return null;
-    const pts = S.body.filter(b => b.date > addDays(today, -14) && b.date <= today).map(b => [daysBetween(today, b.date), +b.lb]).filter(p => p[1] > 0);
-    if (pts.length < 4 || pts[pts.length - 1][0] - pts[0][0] < 7) return null;
-    const mx = pts.reduce((a, p) => a + p[0], 0) / pts.length, my = pts.reduce((a, p) => a + p[1], 0) / pts.length;
-    const rate = Math.round(pts.reduce((a, p) => a + (p[0] - mx) * (p[1] - my), 0) / pts.reduce((a, p) => a + (p[0] - mx) ** 2, 0) * 7 * 100) / 100; // lb a week
-    const md = mode(S.me, my), aim = md === 'trim' ? (S.me.pace === 'steady' ? -1 : -0.5) : md === 'build' ? 0.25 : 0;
-    const gap = rate - aim;
-    let adj = Math.abs(gap) < 0.2 ? 0 : Math.max(-250, Math.min(250, Math.round(-gap * 500 / 10) * 10));
-    adj = Math.max(-750, Math.min(750, (S.calAdj || 0) + adj)) - (S.calAdj || 0); // never more than 750 away from the formula
-    return {adj, rate, aim};
+    const m = S.me, goal = calGoal(P, S, today), long = trend(S, addDays(today, -27), today), adj = +S.calAdj || 0;
+    if (!goal || !long) return null;
+    const aimAt = lb => ({trim: m.pace === 'steady' ? -1 : -0.5, hold: 0, build: 0.25}[phase(m, lb, S.phase)]);
+    const bmr = resting(m, long.lb), span = daysBetween(long.from, long.to), days = [];
+    for (let i = 0; i < span; i++) { const c = eaten(S, addDays(long.from, i)); if (c >= bmr * 0.8) days.push(c); } // a lower total is a day not fully logged
+    let t = long, step, burn = null;
+    const sure = q => 1 / (1 + (q.se * 500 / 200) ** 2);
+    if (days.length >= 8 && days.length / span >= 0.6) {
+      burn = days.reduce((a, c) => a + c, 0) / days.length - long.rate * 500;
+      step = sure(long) * (burn - bmr * (LIFE[m.life] || LIFE.some) - trainAvg(P, S, long.from, span, long.lb) - adj);
+    } else {
+      t = trend(S, addDays(today, -13), today);
+      if (!t) return null;
+      const gap = t.rate - aimAt(t.lb);
+      step = Math.abs(gap) < 0.2 ? 0 : -sure(t) * gap * 500;
+    }
+    step = Math.max(-250, Math.min(250, Math.abs(step) < 30 ? 0 : step));
+    step = Math.max(-750, Math.min(750, adj + step)) - adj;
+    const base = Object.values(goal.parts).reduce((a, c) => a + c, 0);
+    if (step < 0) step = Math.max(step, Math.min(0, goal.floor - base)); // nothing to gain below the lowest goal
+    return {adj: ten(step), rate: Math.round(t.rate * 100) / 100, aim: aimAt(t.lb), n: t.n, days: days.length, burn: burn && ten(burn)};
   }
 
   // ----- food lookups -----
@@ -148,16 +205,22 @@ const R = (() => {
   }
 
   // ----- Google Gemini (free tier), for meal photos and food questions -----
-  const GEM_SCHEMA = {type: 'object', properties: {items: {type: 'array', items: {type: 'object', properties: {name: {type: 'string'}, portion: {type: 'string'}, calories: {type: 'number'}, protein: {type: 'number'}}, required: ['name', 'portion', 'calories', 'protein']}}, note: {type: 'string'}}, required: ['items']};
-  const GEM_RULES = 'You estimate calories and protein (grams) for a personal food log. The person\'s description is more reliable than the photo: use it for portions, cooking method and the restaurant. If you see a nutrition facts label, read its numbers per serving and multiply by the servings described. List each food separately with its portion. No totals. Give one best estimate, never a range. If there is no food, return no items and say why in note.';
-  function gemBody(desc, b64, think) {
-    const parts = [{text: GEM_RULES + '\nDescription: ' + (String(desc || '').slice(0, 500) || 'none')}];
+  const num1 = {type: 'number'}, str1 = {type: 'string'};
+  const GEM_SCHEMA = {type: 'object', properties: {items: {type: 'array', items: {type: 'object', properties: {name: str1, portion: str1, calories: num1, low: num1, high: num1, protein: num1}, required: ['name', 'portion', 'calories', 'low', 'high', 'protein']}}, ask: str1, note: str1}, required: ['items']};
+  const GEM_RULES = 'You estimate calories and protein (grams) for a personal food log. The person\'s description beats the photo: use it for portions, cooking method, what was left uneaten, and the restaurant (use its published numbers if you know them). If you see a nutrition facts label, read its numbers per serving and multiply by the servings described. '
+    + 'Work out each portion in grams or ounces first, using plates, cutlery, hands and packaging for scale, then the calories. Fat is what people miss: list cooking oil, butter, dressing, sauce, cheese and sweet drinks as their own items when you see them or the dish normally has them. List each food separately with its portion. No totals. '
+    + 'calories is your single best estimate for that portion; low and high are the range you are 80% sure of. ask: one short question, only if the answer would change the total by more than 10%, otherwise empty. If there is no food, return no items and say why in note.';
+  // fixes: numbers this person corrected before, so the same food comes out right next time
+  const gemText = (desc, fixes) => GEM_RULES + ((fixes || []).length ? '\nNumbers this person corrected before. Use them when the same food shows up, scaled to the portion: ' + fixes.slice(0, 25).map(f => `${f.n}${f.size ? ` (${f.size})` : ''} = ${f.cal} calories, ${f.p} g protein`).join('; ') + '.' : '')
+    + '\nDescription: ' + (String(desc || '').slice(0, 500) || 'none');
+  function gemBody(desc, b64, think, fixes) {
+    const parts = [{text: gemText(desc, fixes)}];
     if (b64) parts.push({inline_data: {mime_type: 'image/jpeg', data: b64}});
     return {contents: [{role: 'user', parts}], generationConfig: {responseMimeType: 'application/json', responseJsonSchema: GEM_SCHEMA, ...(think ? {thinkingConfig: {thinkingLevel: 'LOW'}} : {})}};
   }
   // The same question for Google's newer Interactions API (used when the older one refuses the key).
-  function ixBody(model, desc, b64, think) {
-    const input = [{type: 'text', text: GEM_RULES + '\nDescription: ' + (String(desc || '').slice(0, 500) || 'none')}];
+  function ixBody(model, desc, b64, think, fixes) {
+    const input = [{type: 'text', text: gemText(desc, fixes)}];
     if (b64) input.push({type: 'image', data: b64, mime_type: 'image/jpeg'});
     return {model, input, response_format: {type: 'text', mime_type: 'application/json', schema: GEM_SCHEMA}, ...(think ? {generation_config: {thinking_level: 'low'}} : {})};
   }
@@ -175,9 +238,11 @@ const R = (() => {
     let o;
     try { o = JSON.parse(text.replace(/^```(?:json)?\s*/, '').replace(/\s*```$/, '')); } catch (e) { return {err: 'The answer could not be read. Try again.'}; }
     const items = (o && Array.isArray(o.items) ? o.items : []).slice(0, 20)
-      .map(x => ({n: String((x && x.name) || 'Food').slice(0, 60), size: String((x && x.portion) || '').slice(0, 40), cal: Math.round(+x.calories), p: Math.round(+x.protein)}))
-      .filter(x => isFinite(x.cal) && isFinite(x.p) && x.cal >= 0 && x.cal <= 5000 && x.p >= 0 && x.p <= 400);
-    return {items, note: String((o && o.note) || '').slice(0, 200)};
+      .map(x => ({n: String((x && x.name) || 'Food').slice(0, 60), size: String((x && x.portion) || '').slice(0, 40), cal: Math.round(+x.calories), p: Math.round(+x.protein), lo: Math.round(+x.low), hi: Math.round(+x.high)}))
+      .filter(x => isFinite(x.cal) && isFinite(x.p) && x.cal >= 0 && x.cal <= 5000 && x.p >= 0 && x.p <= 400)
+      .map(({lo, hi, ...x}) => lo >= 0 && lo <= x.cal && hi >= x.cal && hi > lo && hi <= 8000 ? {...x, lo, hi} : x);
+    const ask = String((o && o.ask) || '').trim().slice(0, 140);
+    return {items, note: String((o && o.note) || '').slice(0, 200), ...(ask ? {ask} : {})};
   }
   // Free models to try in turn: Flash newest first, then Flash-Lite (lighter, usually less busy).
   function modelLadder(j) {
@@ -197,8 +262,7 @@ const R = (() => {
   function dayLevel(P, S, d, today, revived) {
     if (d > today) return '.';
     if (!dayDone(S, d, today)) return revived.has(d) ? 'r' : '0';
-    const share = Object.values(S.log[d].ex).reduce((a, x) => a + (x.sets.length ? x.sets.filter(v => v != null).length / x.sets.length : 0), 0) / exOn(P, S, d).length;
-    return String(Math.max(1, Math.min(4, Math.ceil(share * 4 - 1e-9))));
+    return String(Math.max(1, Math.min(4, Math.ceil(dayShare(P, S, d) * 4 - 1e-9))));
   }
   const WEEKS = 22; // squares sent to the widget (same number in widget.js)
   function widgetData(P, S, today) {
@@ -222,6 +286,6 @@ const R = (() => {
     return {items, bad};
   }
 
-  return {dayLevel, calCheck, modelLadder, gemBody, ixBody, parseGem, pickModel, parseOFF, menuWords, menuUrl, menuRows, widgetData, parseFood, iso, addDays, dayIdx, weekStart, daysBetween, abWeek, exOn, done, grows, usesW, baseGoal, missed, target, dayDone, streak, weightNow, calGoal};
+  return {dayLevel, dayShare, trainBurn, phase, eaten, trend, resting, calCheck, modelLadder, gemBody, ixBody, parseGem, pickModel, parseOFF, menuWords, menuUrl, menuRows, widgetData, parseFood, iso, addDays, dayIdx, weekStart, daysBetween, abWeek, exOn, done, grows, usesW, baseGoal, missed, target, dayDone, streak, weightNow, calGoal};
 })();
 if (typeof module !== 'undefined') module.exports = R;

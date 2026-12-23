@@ -11,10 +11,11 @@ const x = (id, name, sets, reps, o = {}) => ({id, name, sets, reps, unit: 'reps'
 const small = {step: 2.5, small: true};
 const none = {prog: 'none'};
 
+// min and met = about how long and how hard each day is (for the calorie goal). Claude's estimates.
 const PLAN = {
   unit: 'lb',
   days: [
-    {day: 'Mon', title: 'Lower body strength & power', ex: [
+    {day: 'Mon', min: 60, met: 4.5, title: 'Lower body strength & power', ex: [
       x('rdl', 'Barbell RDL', 5, 3, {drop: 10}),
       x('squat', 'Barbell back squat', 4, 5, {cue: '3-sec bottom pause on last rep', drop: 10}),
       x('hipthrust', 'Barbell hip thrusts', 3, 8, {cue: '10-sec iso squeeze on last rep', drop: 10}),
@@ -23,7 +24,7 @@ const PLAN = {
       x('deadhang', 'Dead hangs', 2, 'fail', {unit: 'sec', prog: 'max'}),
       x('core1', 'Core power', 2, 'round', {prog: 'manual', parts: ['Med ball slams x10', 'Wall slams x10/side', 'Side slams x10/side']}),
     ]},
-    {day: 'Tue', title: 'Upper body strength', ex: [
+    {day: 'Tue', min: 60, met: 4.5, title: 'Upper body strength', ex: [
       x('bench', 'Flat barbell bench press', 4, 6, {cue: '5-sec iso hold on last rep'}),
       x('row', 'Bent-over barbell row', 4, 6),
       x('pullup', 'Weighted pull-ups', 3, 6, {step: 2.5, cue: '5-sec hold at the top on last rep'}),
@@ -35,11 +36,11 @@ const PLAN = {
       x('wristcurl', 'DB wrist curls', 3, 15, {ab: 'B', slot: 'forearm2', ...small}),
       x('core2', 'Core circuit', 2, 'round', {prog: 'manual', parts: ['Cable crunches x10', 'Weighted situps x10', 'Leg raises x10']}),
     ]},
-    {day: 'Wed', title: 'Aerobic base run', ex: [
+    {day: 'Wed', min: 90, met: 9, title: 'Aerobic base run', ex: [
       x('run', 'Continuous zone 2 base run', 1, 90, {unit: 'min', cue: 'Conversational pace', prog: 'speed', step: 0.1}),
       x('balldrop', 'Tennis ball reaction drops (after the run)', 2, 10, {per: 'hand', prog: 'none', cue: 'Hold it at shoulder height, let go, snatch it before it hits the floor. Harder: start with your hand lower'}),
     ]},
-    {day: 'Thu', title: 'Lower body hypertrophy & unilateral', ex: [
+    {day: 'Thu', min: 55, met: 5, title: 'Lower body hypertrophy & unilateral', ex: [
       x('clean', 'Power cleans', 5, 3),
       x('lunge', 'DB lunges', 3, 12, {per: 'leg', cue: 'Bottom iso pause on last rep'}),
       x('slrdl', 'Single-leg RDL', 3, 12, {per: 'leg'}),
@@ -47,7 +48,7 @@ const PLAN = {
       x('slcalf', 'Single-leg calf raises', 3, 15, {per: 'leg'}),
       x('core4', 'Core power', 3, 'round', {prog: 'manual', parts: ['Pallof hold x15s/side', 'Pallof press x12/side', 'Good mornings x12']}),
     ]},
-    {day: 'Fri', title: 'Upper body endurance & detail', ex: [
+    {day: 'Fri', min: 70, met: 4.5, title: 'Upper body endurance & detail', ex: [
       x('incline', 'Incline DB bench press', 3, 12, {ab: 'A', slot: 'chest5'}),
       x('wpushup', 'Weighted push-ups (45)', 3, 'fail', {ab: 'B', slot: 'chest5', cue: '10-sec tempo', prog: 'max'}),
       x('renegade', 'Renegade rows', 3, 12, {per: 'arm'}),
@@ -61,7 +62,7 @@ const PLAN = {
       x('core5', 'Core circuit', 3, 'round', {prog: 'manual', parts: ['Hollow hold x45s', 'Dragon flags x8', 'Plank x45s']}),
       x('ropes', 'Battle ropes', 4, 30, {unit: 'sec', cue: '30s on / 30s off', prog: 'none'}),
     ]},
-    {day: 'Sat', title: 'Speed, plyometrics & heavy grip', ex: [
+    {day: 'Sat', min: 40, met: 7, title: 'Speed, plyometrics & heavy grip', ex: [
       x('rope', 'Jump rope rhythm (warm-up)', 3, 60, {unit: 'sec', prog: 'none', cue: 'Basic bounce, then alternate feet, then side to side. No rope: quick-feet line hops'}),
       x('sprint', 'Treadmill incline sprints', 6, 10, {unit: 'sec', cue: '6-8% incline, max effort, 50s walk rest', prog: 'speed', step: 0.2}),
       x('shuffle', 'Lateral agility cone shuffles', 2, 30, {unit: 'sec', prog: 'none'}),
@@ -74,7 +75,7 @@ const PLAN = {
       x('vups', 'V-ups', 2, 10, {prog: 'reps', step: 1}),
       x('deadhang', 'Dead hangs', 2, 'fail', {unit: 'sec', prog: 'max', cue: 'Spinal decompression & grip'}),
     ]},
-    {day: 'Sun', title: 'Active recovery', ex: [
+    {day: 'Sun', min: 25, met: 2.5, title: 'Active recovery', ex: [
       x('neckflex', 'Lying neck flexion & extension', 2, 15, none),
       x('neckrot', 'Controlled neck rotations & iso holds', 2, 5, {...none, cue: '5 circles / 10s hold'}),
       x('gmsuper', 'Bodyweight good mornings & superman holds', 2, 12, {...none, cue: 'Slow tempo: 3 sec down, 3 sec up, then a 30s superman hold'}),
