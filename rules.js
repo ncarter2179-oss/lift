@@ -111,23 +111,32 @@ const R = (() => {
     return (mph >= 4.5 ? 0.9 : 0.55) * kg * mph * 1.609 * min / 60 * KEEP;
   }
   const firstLog = S => Object.keys(S.log).filter(d => Object.values(S.log[d].ex).some(done)).sort()[0];
-  function trainAvg(P, S, from, n, lb) { // average of n days starting at `from`; days before the first log count as planned
-    const first = firstLog(S);
-    let t = 0;
-    for (let i = 0; i < n; i++) { const d = addDays(from, i); t += trainBurn(P, S, d, lb, !first || d < first); }
-    return t / n;
+  const lifeOf = m => LIFE[m.life] || LIFE.some;
+  // A training day with nothing logged counts as a lazy day: no workout, and less moving around too (as if mostly sitting).
+  function lazy(P, S, d, lb, first) {
+    if (!first || d < first || Object.values((S.log[d] || {ex: {}}).ex).some(done) || trainBurn(P, S, d, lb, true) < 100) return 0;
+    return resting(S.me, lb) * Math.min(0.1, lifeOf(S.me) - 1.2);
   }
+  // Workout calories, and lazy-day calories to take off, over the days `ds` with weights `ws`. Days before the first log count as planned.
+  function moved(P, S, ds, ws, lb) {
+    const first = firstLog(S), all = ws.reduce((a, c) => a + c, 0);
+    let train = 0, less = 0;
+    ds.forEach((d, i) => { train += ws[i] / all * trainBurn(P, S, d, lb, !first || d < first); less += ws[i] / all * lazy(P, S, d, lb, first); });
+    return {train, less};
+  }
+  const RECENT = [0.45, 0.2, 0.1, 0.07, 0.06, 0.06, 0.06]; // yesterday counts most, then the day before, and so on for 7 days
   function calGoal(P, S, day, now = day) {
     const m = S.me, lb = weightNow(S, day);
     if (!m.age || !m.ft || !lb || !m.sex) return null;
-    const bmr = resting(m, lb), md = phase(m, lb, S.phase), l = S.log[day], avg = trainAvg(P, S, addDays(day, -7), 7, lb), first = firstLog(S);
+    const bmr = resting(m, lb), md = phase(m, lb, S.phase), l = S.log[day], first = firstLog(S);
+    const {train: avg, less} = moved(P, S, RECENT.map((_, i) => addDays(day, -1 - i)), RECENT, lb);
     // Half from the last 7 days, half from today's own workout as its sets are logged: bigger days get more, skipped ones less.
     const full = trainBurn(P, S, day, lb, true), own = !first || day < first ? full : trainBurn(P, S, day, lb, false);
-    const parts = {rest: ten(bmr), life: ten(bmr * ((LIFE[m.life] || LIFE.some) - 1)), train: ten(avg), day: ten((own - avg) / 2),
+    const parts = {rest: ten(bmr), life: ten(bmr * (lifeOf(m) - 1)), train: ten(avg), day: ten((own - avg) / 2), lazy: ten(-less),
       aim: {trim: m.pace === 'steady' ? -500 : -250, hold: 0, build: 250}[md], learned: ten(S.calAdj || 0)};
     const all = Object.values(parts).reduce((a, c) => a + c, 0), floor = ten(bmr * 1.2); // never below this, given the training
-    const cal = Math.max(floor, all), after = Math.max(floor, all + ten((full - own) / 2)); // after = once today's workout is done
-    return {mode: md, cal, ...(day === now && !(l && l.finished) && after > cal ? {after} : {}), floor, low: all < floor, protein: Math.round(lb * 0.9 / 5) * 5, parts};
+    const cal = Math.max(floor, all), after = Math.max(floor, all - parts.day + ten((full - avg) / 2)); // after = once today's workout is done
+    return {mode: md, cal, ...(day === now && !(l && l.finished) && after > cal ? {after} : {}), floor, low: all < floor, off: lazy(P, S, addDays(day, -1), lb, first) > 0, protein: Math.round(lb * 0.9 / 5) * 5, parts};
   }
   const eaten = (S, d) => (S.food[d] || []).reduce((a, f) => a + (+f.cal || 0), 0);
   function trend(S, from, to) { // weight change in lb a week (best-fit line), and how unsure it is
@@ -152,7 +161,8 @@ const R = (() => {
     const sure = q => 1 / (1 + (q.se * 500 / 200) ** 2);
     if (days.length >= 8 && days.length / span >= 0.6) {
       burn = days.reduce((a, c) => a + c, 0) / days.length - long.rate * 500;
-      step = sure(long) * (burn - bmr * (LIFE[m.life] || LIFE.some) - trainAvg(P, S, long.from, span, long.lb) - adj);
+      const ds = [...Array(span)].map((_, i) => addDays(long.from, i)), mv = moved(P, S, ds, ds.map(() => 1), long.lb);
+      step = sure(long) * (burn - (bmr * lifeOf(m) + mv.train - mv.less) - adj);
     } else {
       t = trend(S, addDays(today, -13), today);
       if (!t) return null;

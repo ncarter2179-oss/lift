@@ -141,9 +141,9 @@ function weekBars(sel) {
 }
 function goalWhy(g) {
   const p = g.parts, row = (l, v, first) => `<div class="row" style="padding:5px 0"><span>${l}</span><b>${first ? nf(v) : sg(v)}</b></div>`;
-  return sec('why', 'How this goal is made', '', row('Resting', p.rest, true) + row('Daily life', p.life) + row('Workouts, last 7 days', p.train) + (p.day ? row(p.day > 0 ? 'Bigger workout day' : 'Lighter workout day', p.day) : '')
+  return sec('why', 'How this goal is made', '', row('Resting', p.rest, true) + row('Daily life', p.life) + row('Workouts, last 7 days', p.train) + (p.lazy ? row('Missed workout days', p.lazy) : '') + (p.day ? row(g.after ? 'Today\'s workout, not done yet' : p.day > 0 ? 'Bigger workout day' : 'Lighter workout day', p.day) : '')
     + (p.aim ? row(p.aim < 0 ? 'To lose weight' : 'To gain weight', p.aim) : '') + (p.learned ? row('Learned from your scale', p.learned) : '')
-    + `<div class="sub" style="margin-top:6px">${g.low ? `Lift never goes below ${nf(g.floor)}. If the scale is not moving, the log is probably missing food, like oil, sauces, drinks or bites. ` : ''}Workouts count as you log them, and only about 70% of what they burn, because the body saves some back.</div>`);
+    + `<div class="sub" style="margin-top:6px">${g.low ? `Lift never goes below ${nf(g.floor)}. If the scale is not moving, the log is probably missing food, like oil, sauces, drinks or bites. ` : ''}Yesterday counts most, then the days before it. A training day with nothing logged counts as a lazy day, so the next days go down. Workouts count as you log them, and only about 70% of what they burn, because the body saves some back.</div>`);
 }
 function viewFood() {
   const d = fday(), g = R.calGoal(PLAN, S, d, today()), list = S.food[d] || [], m = S.me, lastBw = S.body[S.body.length - 1], c = S.check;
@@ -155,7 +155,7 @@ function viewFood() {
     ${g ? `<div class="card"><div class="row"><div><div class="sub">Calories</div><div style="font-size:30px;font-weight:800">${nf(cal)} <span class="sub">/ ${nf(g.cal)}</span></div></div>
       <div style="text-align:right"><div class="sub">${cal > g.cal ? 'Over' : 'Left'}</div><div style="font-size:22px;font-weight:700">${nf(Math.abs(g.cal - cal))}</div></div></div>
       <div class="bar"><i style="width:${pct(cal, g.cal)}%"></i></div>${g.after ? `<div class="sub" style="margin-top:6px">Goes to ${nf(g.after)} once today's workout is done.</div>` : ''}<div class="sub" style="margin-top:12px">Protein ${nf(pro)} / ${g.protein} g</div>
-      <div class="bar"><i style="width:${pct(pro, g.protein)}%;background:var(--good)"></i></div><div class="sub" style="margin-top:10px">${why[g.mode]}</div>${weekBars(d)}</div>${goalWhy(g)}`
+      <div class="bar"><i style="width:${pct(pro, g.protein)}%;background:var(--good)"></i></div><div class="sub" style="margin-top:10px">${why[g.mode]}${g.off ? `. Lower because no workout was logged the day before` : ''}</div>${weekBars(d)}</div>${goalWhy(g)}`
       : '<div class="banner">Fill in Your details at the bottom to get your daily goal.</div>'}
     ${checkCard()}${waitCard()}${shot ? photoCard() : `<div class="grid2" style="margin:14px 0 6px"><button class="btn" data-act="photo">Photo</button>
       <button class="btn ghost" data-act="look">Look up food</button></div><label class="link filebtn" style="display:inline-flex;font-size:14px;color:var(--dim)">Upload a photo<input type="file" accept="image/*" data-file="1" aria-label="Upload a photo"></label>`}
