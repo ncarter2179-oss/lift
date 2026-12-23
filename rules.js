@@ -48,6 +48,7 @@ const R = (() => {
       const low = Math.max(floor, v - (m - 1) * (e.drop || e.step));
       if (low < v) { v = low; note = `down, ${m} missed`; }
     }
+    if (e.prog === 'lb' && v % 5 === 2.5) v -= 2.5; // left over from the old 2.5 lb steps: back to a weight that can be loaded
     return {v: tidy(v), note};
   }
 

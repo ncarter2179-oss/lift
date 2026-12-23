@@ -4,11 +4,11 @@
 //   parts (a circuit: sets = rounds),
 //   prog: 'lb' add `step` lb | 'reps' add reps | 'sec' add seconds | 'max' beat last time (to failure)
 //       | 'effort' reps and weight stay, log how hard/fast 1-10 (explosive work) | 'speed' change mph | 'manual' weight/level changes only when the owner changes it | 'none' mobility, just tick off
-//   small: true = small lift, 2.5 lb steps. drop = taken off per missed day after the first (default: step).
+//   small: true = small lift. Every weight goes up 5 lb (the owner has no 2.5 lb jumps). drop = taken off per missed day after the first (default: step).
 // reps 'fail' = to failure. No start weights were sent: the first logged weight becomes the start.
 // The prog and step values are Claude's choices. The sets, reps and cues are the owner's.
 const x = (id, name, sets, reps, o = {}) => ({id, name, sets, reps, unit: 'reps', prog: 'lb', step: 5, ...o});
-const small = {step: 2.5, small: true};
+const small = {small: true};
 const none = {prog: 'none'};
 
 // min and met = about how long and how hard each day is (for the calorie goal). Claude's estimates.
@@ -27,7 +27,7 @@ const PLAN = {
     {day: 'Tue', min: 60, met: 4.5, title: 'Upper body strength', ex: [
       x('bench', 'Flat barbell bench press', 4, 6, {cue: '5-sec iso hold on last rep'}),
       x('row', 'Bent-over barbell row', 4, 6),
-      x('pullup', 'Weighted pull-ups', 3, 6, {step: 2.5, cue: '5-sec hold at the top on last rep'}),
+      x('pullup', 'Weighted pull-ups', 3, 6, {cue: '5-sec hold at the top on last rep'}),
       x('ohp', 'Standing overhead barbell press', 3, 8),
       x('bbcurl', 'Standing barbell curls', 4, 6, small),
       x('triext', 'DB lying triceps ext', 3, 10, {ab: 'A', slot: 'tri', ...small}),
