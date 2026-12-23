@@ -62,16 +62,18 @@ function card(e, s) {
 function dots(s) {
   const mon = R.weekStart(s), rev = R.streak(S, today()).revived;
   return `<div class="week">${PLAN.days.map((d, i) => { const x = R.addDays(mon, i);
-    return `<button class="wd ${x === s ? 'sel' : ''} ${R.dayDone(S, x, today()) ? 'on' : rev.has(x) ? 'rev' : ''}" data-act="day" data-d="${x}" aria-label="${fmt(x)}">${d.day[0]}<i></i></button>`; }).join('')}</div>`;
+    return `<button class="wd ${x === s ? 'sel' : ''} ${R.dayDone(S, x, today()) ? 'on' : rev.has(x) ? 'rev' : ''}" data-act="day" data-d="${x}" aria-label="${fmt(x)}">${d.day[0]}<b>${+x.slice(8)}</b><i></i></button>`; }).join('')}</div>`;
 }
 
+const md = s => new Date(s + 'T12:00').toLocaleDateString(undefined, {month: 'short', day: 'numeric'});
+const range = mon => `${md(mon)} to ${md(R.addDays(mon, 6))}`;
 function viewWork() {
   const s = date(), d = PLAN.days[R.dayIdx(s)], l = S.log[s];
   const state = s === today() ? '' : s > today() ? 'Coming up. You can change a weight now and log the sets on the day.' : editable(s) ? 'Yesterday. You can still log it.' : 'This day is closed.';
   const wk = R.daysBetween(R.weekStart(today()), R.weekStart(s)) / 7;
   const label = wk === 0 ? 'This week' : wk === 1 ? 'Next week' : wk === -1 ? 'Last week' : wk > 0 ? `In ${wk} weeks` : `${-wk} weeks ago`;
   return `<header><div><div class="sub">${fmt(s)}</div><h1>${esc(d.title)}</h1></div><div class="chip">🔥 ${R.streak(S, today()).n}</div></header>
-    <div class="row wknav"><button data-act="wk" data-n="-7" aria-label="Week before"><i class="chev l"></i></button><span>${label} · <b>Week ${R.abWeek(S, s)}</b></span><button data-act="wk" data-n="7" aria-label="Week after"><i class="chev r"></i></button></div>
+    <div class="row wknav"><button data-act="wk" data-n="-7" aria-label="Week before"><i class="chev l"></i></button><span>${label} · <b>Week ${R.abWeek(S, s)}</b><small>${range(R.weekStart(s))}</small></span><button data-act="wk" data-n="7" aria-label="Week after"><i class="chev r"></i></button></div>
     ${dots(s)}${state ? `<div class="banner">${state}</div>` : ''}${R.exOn(PLAN, S, s).map(e => card(e, s)).join('')}
     ${editable(s) ? l?.finished ? '<button class="btn done" data-act="reopen">Done. Tap to change it</button>' : '<button class="btn" data-act="finish">Finish workout</button>' : ''}
     <p class="sub" style="text-align:center">Tap a set when you finish it. Tap again if you got fewer reps.</p>`;
@@ -87,7 +89,7 @@ function finish() {
 }
 
 // ----- widget: Lift sends the streak, the Scriptable widget picks it up -----
-// Only R.widgetData leaves the phone (streak, days done, workout names). The topic is a long random secret.
+// Only R.widgetData leaves the phone (streak, how much of each day's workout was done, workout names). The topic is a long random secret.
 let sending = false;
 async function pushWidget() {
   if (!S.widget || !S.topic || sending || !navigator.onLine) return;
@@ -427,8 +429,8 @@ function viewProg() {
       <div class="sub" style="margin-top:8px">Free, with a daily limit. Google may use these photos and descriptions to improve its products. The key stays on this phone and is never in your backup.</div>`)}
     ${sec('wid', 'Widget', !S.widget ? 'Off' : S.sendErr ? '<span class="down">Not sending</span>' : 'On', `<div class="row" style="margin-top:8px;justify-content:flex-start"><button class="chip" data-act="copyw">Copy script</button>${S.widget ? '<button class="chip" data-act="wsend">Send now</button><button class="chip" data-act="woff">Turn off</button>' : ''}</div>
       <div class="sub" style="margin-top:8px">${S.widget ? (S.sent ? 'Last sent ' + new Date(S.sent.t).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'}) + '.' : 'Nothing sent yet.') + (S.sendErr ? ' Last try failed: ' + esc(S.sendErr) + '.' : '') : ''}</div>
-      <div class="sub">To set it up, with the free Scriptable app:</div><ol class="parts"><li>Tap Copy script.</li><li>In Scriptable: + at the top right, paste, name it Lift Streak, Done.</li><li>On your home screen: hold, Edit, Add Widget, Scriptable, small.</li><li>Hold the widget, Edit Widget, choose Lift Streak.</li></ol>
-      <div class="sub">It sends only your streak, the days you trained and workout names, through ntfy.sh.</div>`)}
+      <div class="sub">To set it up, with the free Scriptable app:</div><ol class="parts"><li>Tap Copy script.</li><li>In Scriptable: + at the top right, paste, name it Lift Streak, Done.</li><li>On your home screen: hold, Edit, Add Widget, Scriptable, small or medium.</li><li>Hold the widget, Edit Widget, choose Lift Streak.</li></ol>
+      <div class="sub">One square a day, one column a week. Brighter means more of that day's workout done; an outline is a revive. It sends only your streak, how much of each day's workout you did, and workout names, through ntfy.sh.</div>`)}
     ${sec('set', 'Settings', `Week ${ab}`, `<div class="row" style="margin-top:8px"><span>This is week ${ab}</span><button class="chip" data-act="flip">Switch to ${ab === 'A' ? 'B' : 'A'}</button></div>
       <div class="row" style="margin-top:12px"><span>Backup</span><span><button class="chip" data-act="backup">Copy</button> <button class="chip" data-act="restore">Restore</button></span></div>
       <div class="sub" style="margin-top:8px">Your data is only on this phone. Copy it now and then, and paste it in Notes.</div>`)}`;

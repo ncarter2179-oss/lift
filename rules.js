@@ -193,10 +193,19 @@ const R = (() => {
   }
 
   // What the home-screen widget needs: the streak, the last finished day and this week's dots.
+  // A day's square: '.' not here yet, 0 nothing, r revived, 1 to 4 = how much of that day's workout was done.
+  function dayLevel(P, S, d, today, revived) {
+    if (d > today) return '.';
+    if (!dayDone(S, d, today)) return revived.has(d) ? 'r' : '0';
+    const share = Object.values(S.log[d].ex).reduce((a, x) => a + (x.sets.length ? x.sets.filter(v => v != null).length / x.sets.length : 0), 0) / exOn(P, S, d).length;
+    return String(Math.max(1, Math.min(4, Math.ceil(share * 4 - 1e-9))));
+  }
+  const WEEKS = 22; // squares sent to the widget (same number in widget.js)
   function widgetData(P, S, today) {
     const n = streak(S, today), mon = weekStart(today);
     // last = the last day the streak covers (trained or revived), so the widget keeps it alive
-    return {n: n.n, best: n.best, last: n.through, left: n.left, mon, done: P.days.map((_, i) => dayDone(S, addDays(mon, i), today) ? 1 : 0).join(''), titles: P.days.map(d => d.title)};
+    const heat = Array.from({length: WEEKS * 7}, (_, i) => dayLevel(P, S, addDays(mon, i - (WEEKS - 1) * 7), today, n.revived)).join('');
+    return {n: n.n, best: n.best, last: n.through, left: n.left, heat, mon, done: P.days.map((_, i) => dayDone(S, addDays(mon, i), today) ? 1 : 0).join(''), titles: P.days.map(d => d.title)};
   }
   // Lines like "Chicken bowl | 650 | 45" from Claude -> {items, bad}. bad = lines that looked like food but could not be read.
   function parseFood(text) {
@@ -213,6 +222,6 @@ const R = (() => {
     return {items, bad};
   }
 
-  return {calCheck, modelLadder, gemBody, ixBody, parseGem, pickModel, parseOFF, menuWords, menuUrl, menuRows, widgetData, parseFood, iso, addDays, dayIdx, weekStart, daysBetween, abWeek, exOn, done, grows, usesW, baseGoal, missed, target, dayDone, streak, weightNow, calGoal};
+  return {dayLevel, calCheck, modelLadder, gemBody, ixBody, parseGem, pickModel, parseOFF, menuWords, menuUrl, menuRows, widgetData, parseFood, iso, addDays, dayIdx, weekStart, daysBetween, abWeek, exOn, done, grows, usesW, baseGoal, missed, target, dayDone, streak, weightNow, calGoal};
 })();
 if (typeof module !== 'undefined') module.exports = R;
